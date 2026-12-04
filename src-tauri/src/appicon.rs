@@ -42,12 +42,46 @@ fn icon_png(app: &AppHandle, id: &str) -> Vec<u8> {
 /// Põe o ícone escolhido nas janelas e na área de notificação.
 pub fn apply(app: &AppHandle) {
     let id = app.state::<AppState>().settings.lock().unwrap().app_icon.clone();
-    let Ok(icon) = tauri::image::Image::from_bytes(&icon_png(app, &id)) else { return };
+    let png = icon_png(app, &id);
+    let Ok(icon) = tauri::image::Image::from_bytes(&png) else { return };
     for (_, window) in app.webview_windows() {
         let _ = window.set_icon(icon.clone());
     }
+    #[cfg(windows)]
+    taskbar::apply(app, &png);
     if let Some(tray) = app.tray_by_id("toth") {
         let _ = tray.set_icon(Some(icon));
+    }
+}
+
+/// A barra de tarefas do Windows (e o Alt+Tab) mostra o ícone «grande» da janela, que o `set_icon` do Tauri não muda:
+/// põe-se aqui à mão. O ícone de uma app fixada na barra, com ela fechada, é sempre o do executável.
+#[cfg(windows)]
+mod taskbar {
+    use std::sync::Mutex;
+    use tauri::{AppHandle, Manager};
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, DestroyIcon, HICON, ICON_BIG, LR_DEFAULTCOLOR, SendMessageW, WM_SETICON};
+
+    /// O ícone em uso (para o libertar quando se escolhe outro).
+    static CURRENT: Mutex<isize> = Mutex::new(0);
+    const SIDE: u32 = 256;
+
+    pub fn apply(app: &AppHandle, png: &[u8]) {
+        let Ok(image) = image::load_from_memory(png) else { return };
+        let small = image::imageops::resize(&image.to_rgba8(), SIDE, SIDE, image::imageops::FilterType::Lanczos3);
+        let Ok(data) = crate::capture::encode_png(&small) else { return };
+        // (um PNG serve de recurso de ícone desde o Windows Vista)
+        let Ok(icon) = (unsafe { CreateIconFromResourceEx(&data, true, 0x0003_0000, SIDE as i32, SIDE as i32, LR_DEFAULTCOLOR) }) else { return };
+        for (_, window) in app.webview_windows() {
+            if let Ok(hwnd) = window.hwnd() {
+                unsafe { SendMessageW(HWND(hwnd.0 as _), WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(icon.0 as isize))) };
+            }
+        }
+        let old = std::mem::replace(&mut *CURRENT.lock().unwrap(), icon.0 as isize);
+        if old != 0 {
+            let _ = unsafe { DestroyIcon(HICON(old as _)) };
+        }
     }
 }
 

@@ -2585,7 +2585,6 @@ function bindControls(): void {
   applyIcons();
 
   $("open").addEventListener("click", () => void pickAndOpen());
-  $("library-button").addEventListener("click", () => void openLibrary());
   $("prefs-button").addEventListener("click", () => void openPrefs());
   initLibrary({ openPath, currentPath: () => source?.view.path ?? null, closeCapture, showError, showMenu });
   initPrefs({
@@ -2750,7 +2749,7 @@ async function librarySelfTest(): Promise<void> {
   check("este ano", stems("", "year") === "ab" && stems("", "all") === "abc");
 
   // a grelha: as três capturas, da mais recente para a mais antiga, com miniatura
-  $("library-button").click();
+  $("strip-library").click();
   await until("a biblioteca mostra as três capturas", () => shownPaths().length === 3);
   const all = shownPaths();
   check("ordem da biblioteca", [...all].sort().reverse().join("|") === all.join("|"));
@@ -2797,7 +2796,7 @@ async function librarySelfTest(): Promise<void> {
   check("importar criou uma captura", created.length === 1);
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   check("Esc fecha a biblioteca", !libraryIsOpen());
-  $("library-button").click();
+  $("strip-library").click();
   await until("a imagem importada aparece", () => shownPaths().length === 3 && shownPaths().includes(created[0]));
 
   // o texto das imagens é reconhecido em segundo plano e passa a contar para a pesquisa
