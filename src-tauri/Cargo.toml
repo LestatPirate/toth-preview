@@ -1,0 +1,37 @@
+[package]
+name = "toth-preview"
+version = "0.1.0"
+description = "Toth Preview: captura, anotação, gravação e edição de ecrã, 100% local (Windows e macOS)"
+authors = ["Alex Felizardo"]
+license = "MIT"
+edition = "2024"
+
+[lib]
+# O sufixo `_lib` evita o conflito de nomes entre a biblioteca e o executável no Windows
+# (https://github.com/rust-lang/cargo/issues/8519).
+name = "toth_preview_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["image-png", "macos-private-api", "tray-icon"] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toth-core = { path = "../crates/toth-core" }
+xcap = "0.9"
+chrono = "0.4"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+arboard = "3"
+trash = "5"
+ureq = "2"
+sha2 = "0.10"
+sys-locale = "0.3"
+
+[target."cfg(windows)".dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_Storage_Xps", "Win32_System_WinRT", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
+windows-version = "0.1"

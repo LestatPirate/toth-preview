@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="pt">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Toth Preview</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+        user-select: none;
+        cursor: crosshair;
+        font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+      canvas {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        display: block;
+      }
+      .bar {
+        position: fixed;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px;
+        border-radius: 9px;
+        background: rgba(28, 28, 31, 0.94);
+        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+        cursor: default;
+      }
+      .bar[hidden] {
+        display: none;
+      }
+      .bar button {
+        font: inherit;
+        font-size: 13px;
+        color: #fff;
+        background: transparent;
+        border: 0;
+        border-radius: 6px;
+        padding: 5px 12px;
+        cursor: pointer;
+      }
+      .bar button:hover {
+        background: rgba(255, 255, 255, 0.14);
+      }
+      .bar button.primary {
+        background: #2563eb;
+      }
+      .bar button.primary:hover {
+        background: #3b77f0;
+      }
+      .bar button.icon-button {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 8px;
+      }
+      .bar button.icon-button.with-label {
+        padding: 6px 12px 6px 9px;
+      }
+      .bar .separator {
+        width: 1px;
+        align-self: stretch;
+        margin: 3px 2px;
+        background: rgba(255, 255, 255, 0.22);
+      }
+    </style>
+    <script type="module" src="/src/overlay.ts" defer></script>
+  </head>
+  <body>
+    <canvas id="shot"></canvas>
+    <canvas id="ui"></canvas>
+    <div id="bar" class="bar" hidden>
+      <button id="confirm" class="primary" type="button" data-icon="capture" data-icon-label title="Capturar (Enter)">Capturar</button>
+      <span class="separator"></span>
+      <button id="scroll" type="button" data-icon="scroll" title="Captura com rolagem: depois role a janela como quiser e clique em ✓">Rolagem</button>
+      <button id="text" type="button" data-icon="ocr" title="Texto: reconhece o texto desta área e copia-o (sem abrir o editor)">Texto</button>
+      <span class="separator"></span>
+      <button id="cancel" type="button" data-icon="close" title="Cancelar (Esc)">Cancelar</button>
+    </div>
+  </body>
+</html>

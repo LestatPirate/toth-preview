@@ -1,0 +1,48 @@
+{
+  "annotations" : [
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E00","rotation":0,"shape":{"arrow":{"from":{"x":10,"y":10},"to":{"x":100,"y":80}}},"style":{"colorHex":"#FF3B30","lineVisible":true,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":0},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E01","rotation":0,"shape":{"line":{"from":{"x":20,"y":200},"to":{"x":300,"y":200}}},"style":{"colorHex":"#007AFF","lineVisible":true,"lineWidth":2.5,"opacity":0.8,"shadow":true,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":1},
+    {"caption":"dentro","group":"A0000000-0000-4000-8000-000000000001","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E02","rotation":15,"shape":{"rect":{"height":60,"origin":{"x":120,"y":40},"width":180}},"style":{"colorHex":"#FF3B30","fillHex":"#FFFFFF","lineVisible":true,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"center","bold":true,"colorHex":"#000000","fontName":"Georgia","italic":false,"list":"none","size":18,"underline":false,"vAlign":"middle"}},"visible":true,"z":2},
+    {"caption":"","group":"A0000000-0000-4000-8000-000000000001","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E03","rotation":-33.5,"shape":{"ellipse":{"height":50,"origin":{"x":320,"y":40},"width":90}},"style":{"colorHex":"#34C759","lineVisible":false,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":3},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E04","rotation":0,"shape":{"text":{"fontSize":14,"origin":{"x":5,"y":300},"string":"antigo"}},"style":{"colorHex":"#FF3B30","lineVisible":true,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":4},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E05","rotation":0,"shape":{"textBox":{"fontSize":20,"height":40,"origin":{"x":40,"y":340},"string":"Olá\nmundo","width":160}},"style":{"colorHex":"#FF3B30","lineVisible":false,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"right","bold":false,"italic":true,"list":"bullet","underline":true,"vAlign":"bottom"}},"visible":true,"z":5},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E06","rotation":0,"shape":{"step":{"center":{"x":500,"y":100},"number":4,"radius":24}},"style":{"colorHex":"#FF3B30","lineVisible":true,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"romanUpper","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":6},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E07","rotation":0,"shape":{"highlight":{"height":20,"origin":{"x":40,"y":400},"width":200}},"style":{"colorHex":"#FFCC00","lineVisible":true,"lineWidth":4,"opacity":0.4,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":7},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E08","rotation":0,"shape":{"blur":{"height":40,"origin":{"x":300,"y":400},"radius":12,"width":120}},"style":{"colorHex":"#FF3B30","lineVisible":true,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":8},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E09","rotation":0,"shape":{"gaussian":{"height":40,"intensity":8,"origin":{"x":440,"y":400},"width":120}},"style":{"colorHex":"#FF3B30","lineVisible":true,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":false,"z":9},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E10","rotation":90,"shape":{"image":{"asset":"A1B2C3D4.png","height":120,"origin":{"x":600,"y":40},"width":160}},"style":{"colorHex":"#FF3B30","lineVisible":false,"lineWidth":4,"opacity":0.5,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":10},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E11","rotation":0,"shape":{"callout":{"fontSize":16,"height":50,"origin":{"x":560,"y":220},"string":"Aqui","tail":{"x":520,"y":320},"width":150}},"style":{"colorHex":"#FF3B30","fillHex":"#FFF8DC","lineVisible":true,"lineWidth":2,"opacity":1,"shadow":true,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"numbered","underline":false,"vAlign":"top"}},"visible":true,"z":11},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E12","rotation":0,"shape":{"stamp":{"height":48,"origin":{"x":700,"y":300},"symbol":"sf:checkmark.circle.fill","width":48}},"style":{"colorHex":"#34C759","lineVisible":true,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":12},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E13","rotation":0,"shape":{"patch":{"height":30,"origin":{"x":40,"y":480},"width":90}},"style":{"colorHex":"#FF3B30","lineVisible":true,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":13},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E14","rotation":0,"shape":{"erase":{"height":30,"origin":{"x":150,"y":480},"width":90}},"style":{"colorHex":"#FF3B30","lineVisible":true,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":14},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E15","rotation":0,"shape":{"fill":{"height":30,"mask":"mask-1.png","origin":{"x":260,"y":480},"width":90}},"style":{"colorHex":"#5856D6","lineVisible":true,"lineWidth":4,"opacity":0.75,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":15},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E16","rotation":0,"shape":{"zigzag":{"from":{"x":0,"y":540},"to":{"x":800,"y":540}}},"style":{"colorHex":"#8E8E93","lineVisible":true,"lineWidth":2,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":16},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E17","rotation":0,"shape":{"curve":{"control":{"x":450,"y":520},"from":{"x":400,"y":560},"to":{"x":500,"y":560}}},"style":{"colorHex":"#FF3B30","lineVisible":true,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":17},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E18","rotation":0,"shape":{"curvedArrow":{"control":{"x":575,"y":535.25},"from":{"x":520,"y":560},"to":{"x":630,"y":560}}},"style":{"colorHex":"#FF3B30","lineVisible":true,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":18},
+    {"caption":"","id":"6B1F7C3E-8A2D-4E5B-9C10-0A1B2C3D4E19","rotation":0,"shape":{"clone":{"height":30,"origin":{"x":660,"y":480},"source":{"x":558,"y":480},"width":90}},"style":{"colorHex":"#FF3B30","lineVisible":true,"lineWidth":4,"opacity":1,"shadow":false,"stepFormat":"arabic","text":{"align":"left","bold":false,"italic":false,"list":"none","underline":false,"vAlign":"top"}},"visible":true,"z":19}
+  ],
+  "autoExpand" : false,
+  "backgroundHex" : "#F2F2F7",
+  "canvasHeight" : 600,
+  "canvasWidth" : 800,
+  "formatVersion" : 1,
+  "imageCrop" : {
+    "height" : 600,
+    "origin" : {
+      "x" : 0,
+      "y" : 0
+    },
+    "width" : 800
+  },
+  "nextStepNumber" : 5,
+  "title" : "Exemplo",
+  "transparentBackground" : false,
+  "workArea" : {
+    "height" : 620,
+    "origin" : {
+      "x" : -10,
+      "y" : -10
+    },
+    "width" : 820
+  }
+}

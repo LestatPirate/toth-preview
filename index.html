@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="pt">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Toth Preview</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <header class="toolbar">
+      <button id="capture" class="primary" type="button" data-icon="capture" data-icon-label title="Capturar uma região do ecrã (Ctrl+Shift+4)">Capturar</button>
+      <button id="open" type="button" data-icon="open" title="Abrir uma captura (Ctrl+O)">Abrir</button>
+      <button id="export" type="button" data-icon="export" title="Guardar a imagem final em PNG (Ctrl+E)" disabled>Exportar PNG</button>
+      <span class="separator"></span>
+      <div id="tools" class="tools" role="toolbar" aria-label="Ferramentas"></div>
+      <span class="separator"></span>
+      <button id="undo" type="button" data-icon="undo" title="Desfazer (Ctrl+Z)" disabled>Desfazer</button>
+      <button id="redo" type="button" data-icon="redo" title="Refazer (Ctrl+Y)" disabled>Refazer</button>
+      <span class="spacer"></span>
+      <button id="library-button" type="button" data-icon="library" title="Ver todas as capturas (Ctrl+L)">Biblioteca</button>
+      <button id="prefs-button" type="button" data-icon="prefs" title="Preferências (Ctrl+,)">Preferências</button>
+    </header>
+
+    <div class="workspace">
+      <main id="stage" class="stage">
+        <div id="empty" class="empty">
+          <h1>T O T H</h1>
+          <p class="tagline">Captura. Anota. Grava. Edita.</p>
+          <p class="note">Abra uma captura <code>.capture</code> ou arraste-a para esta janela.</p>
+          <p id="app-info" class="info"></p>
+        </div>
+        <div id="canvas-wrap" class="canvas-wrap" hidden>
+          <canvas id="canvas"></canvas>
+          <textarea id="text-editor" class="text-editor" spellcheck="false" hidden></textarea>
+        </div>
+      </main>
+
+      <aside class="panel">
+        <section id="properties" hidden>
+          <h2>Propriedades</h2>
+          <p id="properties-target" class="muted"></p>
+          <div id="quick-styles" hidden>
+            <div class="row">
+              <h3 id="quick-title" data-no-l></h3>
+              <span class="spacer"></span>
+              <button id="quick-add" type="button" data-icon="plus" title="Guardar o estilo atual (do elemento selecionado, ou da ferramenta) como estilo rápido"></button>
+            </div>
+            <div id="quick-grid" class="quick-grid" data-no-l></div>
+            <p id="quick-empty" class="note-small">Carregue em + para guardar o estilo atual desta ferramenta.</p>
+          </div>
+          <label class="row">
+            <span>Cor</span>
+            <input id="prop-color" type="color" />
+          </label>
+          <label class="row" data-for="box">
+            <span>Contorno</span>
+            <input id="prop-line-visible" type="checkbox" />
+          </label>
+          <label class="row">
+            <span>Espessura</span>
+            <input id="prop-width" type="range" min="1" max="40" step="1" />
+            <output id="prop-width-value"></output>
+          </label>
+          <label id="curved-row" class="row" title="Linha ou seta curva: arraste a alça do meio para a dobrar" hidden>
+            <span>Curva</span>
+            <input id="prop-curved" type="checkbox" />
+          </label>
+          <label class="row">
+            <span>Opacidade</span>
+            <input id="prop-opacity" type="range" min="5" max="100" step="1" />
+            <output id="prop-opacity-value"></output>
+          </label>
+          <label class="row">
+            <span>Sombra</span>
+            <input id="prop-shadow" type="checkbox" />
+          </label>
+          <label class="row" data-for="box">
+            <span>Fundo</span>
+            <input id="prop-fill-on" type="checkbox" />
+            <input id="prop-fill" type="color" />
+          </label>
+
+          <div id="rotation-row" class="row">
+            <span>Rotação</span>
+            <input id="prop-rotation" type="number" min="-180" max="180" step="1" title="Graus, no sentido dos ponteiros do relógio" />
+            <button id="rotate-left" type="button" data-icon="rotateLeft" title="Rodar 90° para a esquerda">↺</button>
+            <button id="rotate-right" type="button" data-icon="rotateRight" title="Rodar 90° para a direita">↻</button>
+            <button id="rotate-reset" type="button" title="Endireitar">0°</button>
+          </div>
+
+          <div id="text-properties" data-for="text">
+            <h3>Texto</h3>
+            <label class="row">
+              <span>Fonte</span>
+              <select id="prop-font"></select>
+            </label>
+            <label class="row">
+              <span>Tamanho</span>
+              <input id="prop-size" type="number" min="4" max="400" step="1" />
+            </label>
+            <div class="row">
+              <span>Formato</span>
+              <label class="toggle" title="Negrito"><input id="prop-bold" type="checkbox" /><b>N</b></label>
+              <label class="toggle" title="Itálico"><input id="prop-italic" type="checkbox" /><i>I</i></label>
+              <label class="toggle" title="Sublinhado"><input id="prop-underline" type="checkbox" /><u>S</u></label>
+            </div>
+            <label class="row">
+              <span>Cor</span>
+              <input id="prop-text-color" type="color" />
+            </label>
+            <label class="row">
+              <span>Alinhar</span>
+              <select id="prop-align">
+                <option value="left">Esquerda</option>
+                <option value="center">Centro</option>
+                <option value="right">Direita</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Vertical</span>
+              <select id="prop-valign">
+                <option value="top">Topo</option>
+                <option value="middle">Meio</option>
+                <option value="bottom">Base</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Lista</span>
+              <select id="prop-list">
+                <option value="none">Sem lista</option>
+                <option value="bullet">Marcadores</option>
+                <option value="numbered">Numerada</option>
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <section id="step-panel" hidden>
+          <h2>Etapa</h2>
+          <label class="row">
+            <span>Cor do número</span>
+            <input id="step-text-color" type="color" />
+          </label>
+          <label class="row">
+            <span>Tamanho</span>
+            <input id="step-size" type="range" min="8" max="100" step="1" />
+            <output id="step-size-value"></output>
+          </label>
+          <p class="note-small">Arraste os cantos da etapa selecionada para a redimensionar (mantém a proporção).</p>
+          <label class="row">
+            <span>Numeração</span>
+            <select id="step-format" data-no-l>
+              <option value="arabic">1, 2, 3</option>
+              <option value="romanUpper">I, II, III</option>
+              <option value="romanLower">i, ii, iii</option>
+              <option value="alphaUpper">A, B, C</option>
+              <option value="alphaLower">a, b, c</option>
+            </select>
+          </label>
+          <label id="step-number-row" class="row">
+            <span class="wide">Número desta etapa</span>
+            <input id="step-number" type="number" min="0" max="9999" step="1" />
+          </label>
+          <label class="row">
+            <span id="step-next-label" class="wide" data-no-l></span>
+            <input id="step-next" type="number" min="0" max="9999" step="1" />
+          </label>
+          <button id="step-restart" type="button" title="A próxima etapa volta a ser a número 1">Reiniciar sequência</button>
+        </section>
+
+        <section id="canvas-panel" hidden>
+          <div id="canvas-target" class="segmented" role="radiogroup" aria-label="Tela">
+            <button type="button" data-target="area">Área de trabalho</button>
+            <button type="button" data-target="image">Imagem</button>
+          </div>
+          <div id="canvas-area">
+            <h2>Área de trabalho</h2>
+            <label class="row"><span>Largura</span><input id="canvas-width" type="number" min="8" step="1" /> px</label>
+            <label class="row"><span>Altura</span><input id="canvas-height" type="number" min="8" step="1" /> px</label>
+            <p class="note-small">Arraste as alças (ferramenta Tela) ou escreva o tamanho. A imagem original nunca é alterada: aumentar a área acrescenta espaço, diminuir esconde o que fica de fora.</p>
+            <label class="row"><input id="canvas-transparent" type="checkbox" /> Fundo transparente</label>
+            <label class="row"><span>Cor de fundo</span><input id="canvas-background" type="color" /></label>
+            <label class="row" title="A área cresce quando um elemento sai e encolhe quando volta ou é apagado. Mudar a área à mão desliga isto."><input id="canvas-auto" type="checkbox" /> Ajustar sempre ao conteúdo</label>
+            <div class="row tight">
+              <button id="canvas-fit" type="button">Ajustar ao conteúdo</button>
+              <button id="canvas-reset" type="button">Restaurar original</button>
+            </div>
+          </div>
+          <div id="canvas-image" hidden>
+            <h2>Imagem</h2>
+            <label class="row"><span>Largura</span><input id="image-width" type="number" min="8" step="1" /> px</label>
+            <label class="row"><span>Altura</span><input id="image-height" type="number" min="8" step="1" /> px</label>
+            <label class="row"><input id="image-keep" type="checkbox" /> Manter proporção</label>
+            <label class="row"><span>Escala</span><input id="image-scale" type="number" min="1" step="1" /> %</label>
+            <div id="image-scales" class="row tight" data-no-l>
+              <button type="button" data-scale="25">25%</button>
+              <button type="button" data-scale="50">50%</button>
+              <button type="button" data-scale="75">75%</button>
+              <button type="button" data-scale="100">100%</button>
+            </div>
+            <div class="row">
+              <span>Rotação</span>
+              <input id="image-rotation" type="number" min="-180" max="180" step="1" />
+              <button id="image-left" type="button" data-icon="rotateLeft" title="Rodar 90° para a esquerda"></button>
+              <button id="image-right" type="button" data-icon="rotateRight" title="Rodar 90° para a direita"></button>
+            </div>
+            <div class="row tight">
+              <button id="image-straighten" type="button">Endireitar</button>
+              <button id="image-reset" type="button">Restaurar original</button>
+            </div>
+            <p class="note-small">Arraste a imagem para a mover, os cantos para a redimensionar (Shift inverte «manter proporção»; os lados mudam só uma medida) e a alça redonda para a rodar. A imagem original nunca é alterada.</p>
+          </div>
+        </section>
+
+        <section id="arrange" hidden>
+          <h2 id="arrange-title">Disposição</h2>
+          <div class="row tight">
+            <button id="align-left" type="button" data-icon="alignLeft" title="Alinhar à esquerda"></button>
+            <button id="align-center" type="button" data-icon="alignCenter" title="Alinhar ao centro"></button>
+            <button id="align-right" type="button" data-icon="alignRight" title="Alinhar à direita"></button>
+            <button id="align-top" type="button" data-icon="alignTop" title="Alinhar ao topo"></button>
+            <button id="align-middle" type="button" data-icon="alignMiddle" title="Alinhar ao meio"></button>
+            <button id="align-bottom" type="button" data-icon="alignBottom" title="Alinhar à base"></button>
+          </div>
+          <div class="row tight">
+            <button id="distribute-h" type="button" data-icon="distributeH" title="Distribuir na horizontal (3 ou mais)"></button>
+            <button id="distribute-v" type="button" data-icon="distributeV" title="Distribuir na vertical (3 ou mais)"></button>
+            <span class="spacer"></span>
+            <button id="group" type="button" title="Juntar num grupo: clicar num membro seleciona todos (Ctrl+G)">Agrupar</button>
+            <button id="ungroup" type="button" title="Separar o grupo (Ctrl+Shift+G)">Desagrupar</button>
+          </div>
+          <p id="arrange-hint" class="note-small">Arraste um canto da caixa do grupo para o redimensionar em proporção, ou a alça redonda para o rodar todo.</p>
+        </section>
+
+        <section id="stamp-panel" hidden>
+          <h2>Carimbo</h2>
+          <label id="stamp-size-row" class="row">
+            <span>Tamanho</span>
+            <input id="stamp-size" type="range" min="16" max="512" step="1" />
+            <output id="stamp-size-value"></output>
+          </label>
+          <div id="stamp-symbols" class="stamp-grid" data-no-l></div>
+          <div id="stamp-emoji" class="stamp-grid" data-no-l></div>
+          <label class="row">
+            <span class="wide">Outro emoji ou texto</span>
+            <input id="stamp-text" type="text" maxlength="8" spellcheck="false" />
+          </label>
+          <p class="note-small">Clique na imagem para pôr o carimbo (arraste para escolher o tamanho). As imagens importadas entram como imagem.</p>
+          <div id="stamp-images" class="stamp-grid images" data-no-l></div>
+          <button id="stamp-import" type="button">Importar imagens…</button>
+        </section>
+
+        <section id="repair-panel" hidden>
+          <h2>Reparo</h2>
+          <div id="repair-mode" class="segmented" role="radiogroup" aria-label="Reparo">
+            <button type="button" data-clone="0">Preencher</button>
+            <button type="button" data-clone="1">Clonar</button>
+          </div>
+          <p id="repair-hint" class="note-small"></p>
+        </section>
+
+        <section id="area-panel" hidden>
+          <h2>Selecionar área</h2>
+          <div class="row">
+            <div id="area-mode" class="segmented" role="radiogroup" aria-label="Selecionar área">
+              <button type="button" data-mode="rect" data-icon="areaRect" title="Retângulo"></button>
+              <button type="button" data-mode="ellipse" data-icon="areaEllipse" title="Elipse"></button>
+              <button type="button" data-mode="wand" data-icon="wand" title="Varinha"></button>
+            </div>
+          </div>
+          <div class="row">
+            <div id="area-combine" class="segmented" role="radiogroup" title="Nova: substitui a seleção. Juntar: acrescenta-lhe. Tirar: retira-lhe. (Shift junta e Alt tira em qualquer modo.)">
+              <button type="button" data-combine="replace">Nova</button>
+              <button type="button" data-combine="add">Juntar</button>
+              <button type="button" data-combine="subtract">Tirar</button>
+            </div>
+          </div>
+          <div id="area-wand">
+            <label class="row">
+              <span>Tolerância</span>
+              <input id="area-tolerance" type="range" min="0" max="128" step="1" />
+              <output id="area-tolerance-value"></output>
+            </label>
+            <label class="row"><input id="area-contiguous" type="checkbox" /> Só píxeis contíguos</label>
+          </div>
+          <p id="area-hint" class="note-small"></p>
+          <div id="area-actions" hidden>
+            <p id="area-size" class="muted" data-no-l></p>
+            <div class="stack">
+              <button id="area-lift" type="button" title="Os píxeis passam a ser um objeto que se move, copia, roda e redimensiona; o sítio de onde saíram fica apagado">Levantar como objeto (Enter)</button>
+              <button id="area-duplicate" type="button" title="Uma cópia dos píxeis como objeto, deixando o original no sítio">Duplicar como objeto (Ctrl+D)</button>
+              <button id="area-copy" type="button">Copiar píxeis (Ctrl+C)</button>
+              <button id="area-erase" type="button" title="Passa a cor de fundo (ou transparente)">Apagar (Delete)</button>
+              <button id="area-fill" type="button" title="Preenche a partir do que a rodeia">Preencher (Reparo)</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="paint-panel" hidden>
+          <h2>Pintar</h2>
+          <label class="row">
+            <span>Tolerância</span>
+            <input id="paint-tolerance" type="range" min="0" max="128" step="1" />
+            <output id="paint-tolerance-value"></output>
+          </label>
+          <label class="row"><input id="paint-contiguous" type="checkbox" /> Só píxeis contíguos</label>
+          <p class="note-small">Clique numa zona da imagem (uma cor, ou o vazio) para a pintar com esta cor. O preenchido fica um objeto: muda-se a cor, move-se ou tira-se.</p>
+        </section>
+
+        <section id="cutout-panel" hidden>
+          <h2>Cortar faixa</h2>
+          <label class="row"><input id="cutout-zigzag" type="checkbox" /> Linha de corte em ziguezague</label>
+          <p class="note-small">Arraste de cima para baixo para marcar uma faixa de lado a lado (ou da esquerda para a direita, de cima a baixo). Ao largar, a faixa desaparece e as duas partes juntam-se; a área encolhe.</p>
+        </section>
+
+        <section id="ocr-panel" hidden>
+          <h2>Texto da imagem</h2>
+          <p id="ocr-status" class="muted" data-no-l></p>
+          <p class="note-small">Clique numa linha para a marcar (Shift junta várias); Ctrl+C copia o texto marcado. Duplo clique numa linha torna-a editável: o original é apagado com um Reparo e fica uma caixa de Texto com as mesmas palavras, tamanho, cor e peso.</p>
+          <div class="stack">
+            <button id="ocr-copy-all" type="button">Copiar todo o texto</button>
+            <button id="ocr-copy-marked" type="button">Copiar linhas marcadas (Ctrl+C)</button>
+            <button id="ocr-edit" type="button">Editar linha marcada</button>
+            <button id="ocr-again" type="button">Reconhecer de novo</button>
+          </div>
+          <p class="note-small">Reconhecimento feito no seu computador, com os idiomas instalados no Windows. Nada sai do computador.</p>
+        </section>
+
+        <h2>Camadas</h2>
+        <ul id="layers" class="layers" data-no-l></ul>
+        <p id="no-layers" class="muted">Sem captura aberta.</p>
+      </aside>
+    </div>
+
+    <footer class="statusbar">
+      <span id="name" class="name" data-no-l></span>
+      <span class="zoom">
+        <button id="zoom-out" type="button" data-icon="minus" title="Reduzir (Ctrl+−)">−</button>
+        <span id="zoom-value" class="zoom-value">—</span>
+        <button id="zoom-in" type="button" data-icon="plus" title="Ampliar (Ctrl++)">+</button>
+        <button id="zoom-actual" type="button" title="Um píxel da imagem por píxel do ecrã (Ctrl+1)">1:1</button>
+        <button id="zoom-fit" type="button" title="Ajustar à janela (Ctrl+0)">Ajustar</button>
+      </span>
+      <span class="status-right">
+        <span id="size" class="size"></span>
+        <button id="strip-toggle" type="button">Biblioteca</button>
+      </span>
+    </footer>
+
+    <div id="strip" class="strip">
+      <div id="strip-items" class="strip-items" data-no-l></div>
+      <button id="strip-library" class="strip-library" type="button" title="Abrir a biblioteca de capturas" data-icon="library" data-icon-label>Abrir Biblioteca</button>
+    </div>
+
+    <div id="library" class="sheet" hidden>
+      <div class="sheet-panel library-panel" role="dialog" aria-label="Biblioteca">
+        <div class="sheet-header">
+          <h2>Capturas</h2>
+          <span id="library-count" class="muted"></span>
+          <span class="spacer"></span>
+          <button id="library-import" type="button">Importar imagem…</button>
+          <button id="library-close" type="button" title="Fechar (Esc)" data-icon="close">Fechar</button>
+        </div>
+        <div class="library-filters">
+          <div class="search">
+            <input id="library-search" type="search" placeholder="Pesquisar por nome, texto das anotações ou texto da imagem" spellcheck="false" />
+            <button id="library-clear" type="button" title="Limpar a pesquisa" hidden>×</button>
+          </div>
+          <select id="library-date" aria-label="Data">
+            <option value="all">Todas as datas</option>
+            <option value="today">Hoje</option>
+            <option value="week">Últimos 7 dias</option>
+            <option value="month">Últimos 30 dias</option>
+            <option value="year">Este ano</option>
+          </select>
+          <span id="library-pending" class="muted" hidden></span>
+        </div>
+        <div id="library-grid" class="library-grid" data-no-l></div>
+        <div id="library-empty" class="library-empty" hidden></div>
+      </div>
+    </div>
+
+    <div id="prefs" class="sheet" hidden>
+      <div class="sheet-panel prefs-panel" role="dialog" aria-label="Preferências">
+        <div class="sheet-header">
+          <h2>Preferências</h2>
+          <span class="spacer"></span>
+          <button id="prefs-close" type="button" title="Fechar (Esc)" data-icon="close">Fechar</button>
+        </div>
+        <div class="prefs-body">
+          <section>
+            <h3>Atalho de captura</h3>
+            <p class="muted">Congela o ecrã no instante do atalho e só captura a área depois de a confirmar.</p>
+            <div class="prefs-row">
+              <button id="prefs-shortcut" class="shortcut" type="button" title="Clique e carregue na combinação que quer usar (Esc cancela)"></button>
+              <button id="prefs-shortcut-reset" type="button"></button>
+            </div>
+            <p id="prefs-shortcut-note" class="note-small"></p>
+          </section>
+          <section>
+            <h3>Idioma</h3>
+            <div id="prefs-language" class="segmented" role="radiogroup" aria-label="Idioma">
+              <button type="button" data-language="system">Automático (sistema)</button>
+              <button type="button" data-language="pt" data-no-l>Português</button>
+              <button type="button" data-language="en" data-no-l>English</button>
+            </div>
+            <p class="note-small">O idioma muda já. Os diálogos do sistema (como o de abrir ficheiros) seguem o idioma do Windows.</p>
+          </section>
+          <section>
+            <h3>Pasta das capturas</h3>
+            <div class="prefs-row">
+              <code id="prefs-folder" class="folder" data-no-l></code>
+              <button id="prefs-folder-change" type="button">Alterar…</button>
+              <button id="prefs-folder-reset" type="button">Repor padrão</button>
+            </div>
+            <p class="note-small">Capturas, vídeos, edições e carimbos importados ficam aqui (subpasta «Carimbos»). Ao alterar, tudo é movido para a nova pasta.</p>
+          </section>
+          <section>
+            <h3>Janelas</h3>
+            <label class="prefs-row"><input id="prefs-shadow" type="checkbox" /> Incluir a sombra ao capturar uma janela</label>
+            <p class="note-small">A janela sugerida no seletor (Enter, ou clique e capturar) sai com a sombra à volta, em fundo transparente. Desligado, sai ao tamanho exato da janela.</p>
+          </section>
+          <section>
+            <h3>Ícone da aplicação</h3>
+            <div id="prefs-icons" class="icon-tiles"></div>
+            <div class="prefs-row">
+              <button id="prefs-icon-choose" type="button">Escolher imagem…</button>
+              <span class="note-small">Qualquer imagem do computador; é ajustada ao formato dos ícones.</span>
+            </div>
+            <p class="note-small">O ícone muda nas janelas do Toth, na barra de tarefas e na área de notificação. O ícone do atalho no menu Iniciar não muda.</p>
+          </section>
+          <section>
+            <h3>Atualizações</h3>
+            <label class="prefs-row"><input id="prefs-update-auto" type="checkbox" /> Procurar atualizações automaticamente</label>
+            <div class="prefs-row">
+              <button id="prefs-update-now" type="button">Procurar agora</button>
+              <span id="prefs-version" class="muted"></span>
+            </div>
+            <p class="note-small">Pergunta ao GitHub, no máximo uma vez por dia, se há uma versão nova (sem enviar dados pessoais). Só atualiza se você confirmar.</p>
+          </section>
+          <section>
+            <h3>Falhas e desinstalação</h3>
+            <div class="prefs-row">
+              <button id="prefs-crash" type="button">Ver o último relatório de falha…</button>
+              <button id="prefs-uninstall" type="button">Desinstalar o Toth…</button>
+            </div>
+            <p class="note-small">Se o Toth falhar, avisa ao abrir e mostra o relatório que guardou; nada é enviado automaticamente. Desinstalar remove a app, as preferências e as caches; as capturas só saem se o pedir.</p>
+          </section>
+          <p class="note-small">© 2026 Alex Felizardo. Software livre, licença MIT.</p>
+        </div>
+      </div>
+    </div>
+
+    <div id="context-menu" class="context-menu" role="menu" hidden></div>
+    <div id="error" class="error" hidden></div>
+  </body>
+</html>

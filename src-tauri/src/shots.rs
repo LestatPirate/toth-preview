@@ -1,0 +1,526 @@
+// Copyright © 2026 Alex Felizardo.
+// Licença MIT: ver LICENSE. MIT License: see LICENSE.
+
+//! O fluxo da captura de ecrã: atalho global, ícone na área de notificação, as janelas de seleção por cima dos
+//! ecrãs congelados e o que acontece no fim (guardar, copiar, abrir no editor).
+
+use crate::AppState;
+use crate::capture::{self, FrameDetector, Frozen, PixelRect, WindowBox};
+use crate::settings::KeyCombo;
+use crate::window_shot;
+use image::RgbaImage;
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use tauri::ipc::Response;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
+
+/// Uma captura a decorrer: do instante em que os ecrãs são congelados até a seleção fechar.
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+const OVERLAY_PREFIX: &str = "overlay-";
+
+/// Marca (ou desmarca) uma captura em curso: enquanto durar, o atalho e os menus não começam outra.
+pub fn set_busy(busy: bool) {
+    BUSY.store(busy, Ordering::SeqCst);
+}
+
+/// Os ecrãs congelados à espera da seleção.
+pub struct CaptureRun {
+    frozen: Frozen,
+    /// O ecrã onde estava o rato: é o que recebe o teclado.
+    focus: usize,
+    /// A janela do Toth estava à vista: volta se a captura for cancelada.
+    restore_main: bool,
+    /// Autoteste: o que a janela de seleção deve fazer sozinha.
+    script: Option<String>,
+    /// Detetores de elementos, um por ecrã, criados quando fazem falta.
+    detectors: Vec<Option<FrameDetector>>,
+}
+
+fn escape_shortcut() -> Shortcut {
+    Shortcut::new(None, Code::Escape)
+}
+
+fn to_shortcut(combo: &KeyCombo) -> Option<Shortcut> {
+    combo.accelerator().parse().ok()
+}
+
+fn current_combo(app: &AppHandle) -> KeyCombo {
+    app.state::<AppState>().settings.lock().unwrap().capture_shortcut.clone()
+}
+
+pub fn shortcut_plugin() -> tauri::plugin::TauriPlugin<Wry> {
+    tauri_plugin_global_shortcut::Builder::new()
+        .with_handler(|app, shortcut, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            // só há dois atalhos registados: Esc (durante a seleção) e o de captura
+            if shortcut == &escape_shortcut() {
+                cancel(app);
+            } else {
+                begin(app.clone(), "region".into(), None);
+            }
+        })
+        .build()
+}
+
+/// Regista o atalho de captura guardado; se não der (já em uso), tenta o padrão e avisa.
+pub fn register_capture_shortcut(app: &AppHandle) {
+    let combo = current_combo(app);
+    let registered = to_shortcut(&combo).is_some_and(|s| app.global_shortcut().register(s).is_ok());
+    if registered {
+        return;
+    }
+    let fallback = KeyCombo::default();
+    let fallback_ok = combo != fallback && to_shortcut(&fallback).is_some_and(|s| app.global_shortcut().register(s).is_ok());
+    if fallback_ok {
+        app.state::<AppState>().settings.lock().unwrap().capture_shortcut = fallback;
+        refresh_tray(app);
+    }
+    let _ = app.emit_to(
+        "main",
+        "capture-error",
+        format!("O atalho {} já está a ser usado por outra aplicação. A captura continua disponível no botão e no ícone da área de notificação; pode escolher outro atalho nas Preferências.", combo.shown()),
+    );
+}
+
+/// Troca o atalho de captura registado no sistema. Se o novo não puder ser registado, o anterior volta.
+pub fn replace_capture_shortcut(app: &AppHandle, previous: &KeyCombo, new: &KeyCombo) -> Result<(), String> {
+    if app.state::<AppState>().startup.testing() {
+        return Ok(());
+    }
+    let shortcuts = app.global_shortcut();
+    let target = to_shortcut(new).ok_or("Esta tecla não pode ser usada.")?;
+    if let Some(old) = to_shortcut(previous) {
+        let _ = shortcuts.unregister(old);
+    }
+    if shortcuts.register(target).is_err() {
+        if let Some(old) = to_shortcut(previous) {
+            let _ = shortcuts.register(old);
+        }
+        return Err(format!("{} já está em uso (por outra aplicação ou pelo sistema). Escolha outra combinação.", new.shown()));
+    }
+    Ok(())
+}
+
+pub fn suspend_capture_shortcut(app: &AppHandle, suspended: bool) {
+    if app.state::<AppState>().startup.testing() {
+        return;
+    }
+    let Some(shortcut) = to_shortcut(&current_combo(app)) else { return };
+    let shortcuts = app.global_shortcut();
+    if suspended {
+        let _ = shortcuts.unregister(shortcut);
+    } else if !shortcuts.is_registered(shortcut) {
+        let _ = shortcuts.register(shortcut);
+    }
+}
+
+/// O menu do ícone da área de notificação, no idioma em vigor e com o atalho em vigor.
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let item = |id: &str, text: &str| MenuItem::with_id(app, id, crate::lang::tr(app, text), true, None::<&str>);
+    let region = MenuItem::with_id(app, "region", format!("{}  ({})", crate::lang::tr(app, "Capturar região"), current_combo(app).shown()), true, None::<&str>)?;
+    Menu::with_items(
+        app,
+        &[
+            &item("show", "Abrir janela do Toth")?,
+            &PredefinedMenuItem::separator(app)?,
+            &region,
+            &item("window", "Capturar janela")?,
+            &item("screen", "Capturar ecrã inteiro")?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("library", "Abrir Biblioteca")?,
+            &item("folder", "Abrir pasta de capturas")?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("prefs", "Preferências…")?,
+            &item("updates", "Procurar atualizações…")?,
+            &item("quit", "Sair")?,
+        ],
+    )
+}
+
+/// Refaz o menu do ícone (mudou o atalho ou o idioma).
+pub fn refresh_tray(app: &AppHandle) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id("toth"), tray_menu(app)) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
+/// Mostra a janela principal e abre lá um painel (`show-library`, `show-prefs`).
+fn show_panel(app: &AppHandle, event: &str) {
+    show_main(app);
+    let _ = app.emit_to("main", event, ());
+}
+pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {
+    let menu = tray_menu(app)?;
+    let mut tray = TrayIconBuilder::with_id("toth")
+        .tooltip("Toth Preview")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show" => show_main(app),
+            "library" => show_panel(app, "show-library"),
+            "prefs" => show_panel(app, "show-prefs"),
+            "updates" => show_panel(app, "check-updates"),
+            "region" | "window" | "screen" => begin(app.clone(), event.id().as_ref().to_string(), None),
+            "folder" => {
+                if let Err(e) = reveal_folder(app) {
+                    let _ = app.emit_to("main", "capture-error", e);
+                }
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+/// Mostra a janela principal e traz-a para a frente.
+pub fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// A pasta das capturas: a de `--library` (testes), a escolhida nas Preferências, ou `Imagens\TothCapture`.
+pub fn library_folder(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(dir) = &app.state::<AppState>().startup.library {
+        return Ok(PathBuf::from(dir));
+    }
+    // os autotestes nunca tocam na pasta das capturas do utilizador
+    if app.state::<AppState>().startup.testing() {
+        return Ok(std::env::temp_dir().join("toth-biblioteca-de-teste"));
+    }
+    if let Some(dir) = &app.state::<AppState>().settings.lock().unwrap().capture_folder {
+        return Ok(PathBuf::from(dir));
+    }
+    crate::desk::default_folder(app)
+}
+
+fn reveal_folder(app: &AppHandle) -> Result<(), String> {
+    let folder = library_folder(app)?;
+    std::fs::create_dir_all(&folder).map_err(|e| format!("não foi possível criar {}: {e}", folder.display()))?;
+    let program = if cfg!(target_os = "windows") {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(program).arg(&folder).spawn().map(|_| ()).map_err(|e| format!("não foi possível abrir a pasta: {e}"))
+}
+
+#[tauri::command]
+pub fn open_captures_folder(app: AppHandle) -> Result<(), String> {
+    reveal_folder(&app)
+}
+
+fn overlays(app: &AppHandle) -> Vec<WebviewWindow> {
+    app.webview_windows().into_iter().filter(|(label, _)| label.starts_with(OVERLAY_PREFIX)).map(|(_, w)| w).collect()
+}
+
+fn overlay_index(window: &WebviewWindow) -> Result<usize, String> {
+    window.label().strip_prefix(OVERLAY_PREFIX).and_then(|n| n.parse().ok()).ok_or_else(|| "esta janela não é de seleção".to_string())
+}
+
+/// Começa uma captura: `region` e `window` abrem a seleção; `screen` captura logo o ecrã onde está o rato.
+/// Corre fora da linha principal (criar janelas a partir dela bloqueia no Windows).
+pub fn begin(app: AppHandle, mode: String, script: Option<String>) {
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        if let Err(message) = run(&app, &mode, script) {
+            close_selection(&app);
+            show_main(&app);
+            let _ = app.emit_to("main", "capture-error", message);
+        }
+    });
+}
+
+fn run(app: &AppHandle, mode: &str, script: Option<String>) -> Result<(), String> {
+    // A janela do Toth sai do ecrã antes da fotografia (e espera-se que o sistema a tire mesmo de lá).
+    let main = app.get_webview_window("main");
+    let restore_main = main.as_ref().is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+    if restore_main {
+        if let Some(w) = &main {
+            let _ = w.hide();
+        }
+        std::thread::sleep(Duration::from_millis(220));
+    }
+    let frozen = capture::freeze()?;
+    let cursor = app.cursor_position().unwrap_or(PhysicalPosition::new(0.0, 0.0));
+    let focus = frozen.monitor_at(cursor.x, cursor.y);
+
+    if mode == "screen" {
+        let image = frozen.monitors[focus].image.clone();
+        return finish(app, &image, false);
+    }
+
+    let frames: Vec<(i32, i32, u32, u32)> = frozen.monitors.iter().map(|m| (m.x, m.y, m.width(), m.height())).collect();
+    *app.state::<AppState>().capture.lock().unwrap() = Some(CaptureRun { detectors: frozen.monitors.iter().map(|_| None).collect(), frozen, focus, restore_main, script });
+    for (i, (x, y, width, height)) in frames.into_iter().enumerate() {
+        let window = WebviewWindowBuilder::new(app, format!("{OVERLAY_PREFIX}{i}"), WebviewUrl::App("overlay.html".into()))
+            .title("Toth Preview")
+            .decorations(false)
+            .resizable(false)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .visible(false)
+            .build()
+            .map_err(|e| format!("não foi possível abrir a seleção: {e}"))?;
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+        let _ = window.set_size(PhysicalSize::new(width, height));
+    }
+    // Esc cancela mesmo que outra aplicação fique com o teclado.
+    if !app.state::<AppState>().startup.testing() {
+        let _ = app.global_shortcut().register(escape_shortcut());
+    }
+    Ok(())
+}
+
+/// Fecha as janelas de seleção e esquece os ecrãs congelados. Devolve o que estava em curso.
+fn close_selection(app: &AppHandle) -> Option<CaptureRun> {
+    let run = app.state::<AppState>().capture.lock().unwrap().take();
+    let _ = app.global_shortcut().unregister(escape_shortcut());
+    for w in overlays(app) {
+        let _ = w.destroy();
+    }
+    BUSY.store(false, Ordering::SeqCst);
+    run
+}
+
+fn cancel(app: &AppHandle) {
+    if let Some(run) = close_selection(app) {
+        if run.restore_main {
+            show_main(app);
+        }
+        let _ = app.emit_to("main", "capture-cancelled", ());
+    }
+}
+
+/// O fim de uma captura de imagem, como no Mac: guarda, copia para a área de transferência e abre no editor.
+pub fn finish(app: &AppHandle, image: &RgbaImage, transparent_background: bool) -> Result<(), String> {
+    close_selection(app);
+    let path = capture::save_new(&library_folder(app)?, image, transparent_background)?;
+    if !app.state::<AppState>().startup.testing() {
+        if let Err(e) = copy_to_clipboard(image) {
+            eprintln!("a captura não foi copiada para a área de transferência: {e}");
+        }
+    }
+    show_main(app);
+    app.emit_to("main", "capture-created", path.to_string_lossy().into_owned()).map_err(|e| e.to_string())
+}
+
+fn copy_to_clipboard(image: &RgbaImage) -> Result<(), String> {
+    let data = arboard::ImageData { width: image.width() as usize, height: image.height() as usize, bytes: image.as_raw().into() };
+    arboard::Clipboard::new().and_then(|mut c| c.set_image(data)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn start_capture(mode: String, script: Option<String>, app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    if !matches!(mode.as_str(), "region" | "window" | "screen") {
+        return Err(format!("modo de captura desconhecido: {mode}"));
+    }
+    // o guião só existe nos autotestes
+    begin(app, mode, script.filter(|_| state.startup.testing()));
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayInfo {
+    index: usize,
+    /// Tamanho do ecrã em píxeis físicos (o da imagem congelada).
+    width: u32,
+    height: u32,
+    scale: f64,
+    /// Este é o ecrã onde estava o rato.
+    focus: bool,
+    /// Janelas neste ecrã, da frente para trás.
+    windows: Vec<WindowBox>,
+    script: Option<String>,
+}
+
+#[tauri::command]
+pub fn overlay_info(window: WebviewWindow, state: State<AppState>) -> Result<OverlayInfo, String> {
+    let index = overlay_index(&window)?;
+    let guard = state.capture.lock().unwrap();
+    let run = guard.as_ref().ok_or("não há captura em curso")?;
+    let m = run.frozen.monitors.get(index).ok_or("ecrã desconhecido")?;
+    Ok(OverlayInfo {
+        index,
+        width: m.width(),
+        height: m.height(),
+        scale: m.scale,
+        focus: index == run.focus,
+        windows: run.frozen.windows_on(index),
+        script: if index == run.focus { run.script.clone() } else { None },
+    })
+}
+
+/// A imagem congelada do ecrã desta janela: RGBA, linha a linha, sem cabeçalho.
+#[tauri::command]
+pub fn overlay_image(window: WebviewWindow, state: State<AppState>) -> Result<Response, String> {
+    let index = overlay_index(&window)?;
+    let guard = state.capture.lock().unwrap();
+    let run = guard.as_ref().ok_or("não há captura em curso")?;
+    let m = run.frozen.monitors.get(index).ok_or("ecrã desconhecido")?;
+    Ok(Response::new(m.image.as_raw().clone()))
+}
+
+/// A janela de seleção já desenhou o ecrã congelado: pode aparecer.
+#[tauri::command]
+pub fn overlay_ready(window: WebviewWindow, state: State<AppState>) -> Result<(), String> {
+    let index = overlay_index(&window)?;
+    let focus = state.capture.lock().unwrap().as_ref().is_some_and(|r| r.focus == index);
+    window.show().map_err(|e| e.to_string())?;
+    if focus {
+        let _ = window.set_focus();
+    }
+    Ok(())
+}
+
+/// Começou uma seleção neste ecrã: os outros largam a sua (só há uma de cada vez).
+#[tauri::command]
+pub fn overlay_selecting(window: WebviewWindow, app: AppHandle) {
+    let _ = window.set_focus();
+    for other in overlays(&app) {
+        if other.label() != window.label() {
+            let _ = other.emit("overlay-clear", ());
+        }
+    }
+}
+
+/// O elemento debaixo do ponto (píxeis físicos deste ecrã), limitado à janela que lá está.
+#[tauri::command]
+pub fn overlay_element(x: f64, y: f64, limit: Option<PixelRect>, window: WebviewWindow, state: State<AppState>) -> Result<Option<PixelRect>, String> {
+    let index = overlay_index(&window)?;
+    let mut guard = state.capture.lock().unwrap();
+    let run = guard.as_mut().ok_or("não há captura em curso")?;
+    let m = run.frozen.monitors.get(index).ok_or("ecrã desconhecido")?;
+    let all = PixelRect { x: 0, y: 0, width: m.width() as i32, height: m.height() as i32 };
+    let Some(limit) = capture::clamp(limit.unwrap_or(all), m.width(), m.height()) else { return Ok(None) };
+    let detector = run.detectors[index].get_or_insert_with(|| FrameDetector::new(&m.image, m.scale));
+    Ok(detector.frame(x, y, limit))
+}
+
+/// A janela escolhida, capturada sozinha (mesmo tapada) e com sombra numa margem transparente, como no Mac.
+/// Se a janela não se deixar capturar, usa-se o recorte do ecrã congelado.
+fn window_image(id: u32, fallback: RgbaImage, expected: Option<(i32, i32)>, scale: f64, shadow: bool) -> RgbaImage {
+    let shot = window_shot::capture(id).filter(|s| {
+        let size_ok = expected.is_none_or(|(w, h)| (s.image.width() as i32 - w).abs() <= 4 && (s.image.height() as i32 - h).abs() <= 4);
+        size_ok && !capture::looks_blank(&s.image)
+    });
+    let mut image = match shot {
+        Some(s) => {
+            let mut image = s.image;
+            if s.rounded {
+                capture::round_corners(&mut image, 8.0 * scale);
+            }
+            image
+        }
+        None => fallback,
+    };
+    if shadow {
+        image = capture::with_shadow(&image, scale);
+    }
+    image
+}
+
+/// A seleção foi confirmada: `rect` em píxeis físicos do ecrã desta janela. Com `window`, a seleção é essa janela
+/// inteira e captura-se sozinha.
+#[tauri::command]
+pub fn capture_confirm(rect: PixelRect, window_id: Option<u32>, window: WebviewWindow, app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    let index = overlay_index(&window)?;
+    // com a sombra desligada nas Preferências, a janela sai ao tamanho exato
+    let shadow = state.settings.lock().unwrap().capture_window_shadow;
+    let (image, picked) = {
+        let guard = state.capture.lock().unwrap();
+        let run = guard.as_ref().ok_or("não há captura em curso")?;
+        let image = run.frozen.crop(index, rect).ok_or("a seleção está vazia")?;
+        let scale = (run.frozen.monitors[index].scale * 100.0).round() / 100.0;
+        let picked = window_id.map(|id| (id, run.frozen.windows.iter().find(|w| w.id == id).map(|w| (w.width, w.height)), scale));
+        (image, picked)
+    };
+    // capturar a janela e guardar pode demorar: fora da linha principal
+    std::thread::spawn(move || {
+        let (image, transparent) = match picked {
+            Some((id, expected, scale)) => (window_image(id, image, expected, scale, shadow), shadow),
+            None => (image, false),
+        };
+        if let Err(message) = finish(&app, &image, transparent) {
+            show_main(&app);
+            let _ = app.emit_to("main", "capture-error", message);
+        }
+    });
+    Ok(())
+}
+/// «Rolagem»: a seleção fecha e começa a sessão de captura com rolagem sobre a área escolhida.
+#[tauri::command]
+pub fn capture_scroll(rect: PixelRect, window: WebviewWindow, app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    let index = overlay_index(&window)?;
+    let (first, rect, origin, screen, scale) = {
+        let guard = state.capture.lock().unwrap();
+        let run = guard.as_ref().ok_or("não há captura em curso")?;
+        let m = run.frozen.monitors.get(index).ok_or("ecrã desconhecido")?;
+        // a área cortada pelo ecrã: todas as capturas seguintes têm exatamente este tamanho
+        let rect = capture::clamp(rect, m.width(), m.height()).ok_or("a seleção está vazia")?;
+        let first = run.frozen.crop(index, rect).ok_or("a seleção está vazia")?;
+        (first, rect, (m.x, m.y), (m.width(), m.height()), (m.scale * 100.0).round() / 100.0)
+    };
+    std::thread::spawn(move || {
+        let restore_main = close_selection(&app).is_some_and(|r| r.restore_main);
+        set_busy(true);
+        if let Err(message) = crate::scrollcap::start(&app, origin, screen, rect, first, scale, restore_main) {
+            set_busy(false);
+            show_main(&app);
+            let _ = app.emit_to("main", "capture-error", message);
+        }
+    });
+    Ok(())
+}
+
+/// «Texto»: reconhece o texto da área escolhida e mostra-o já copiado, sem guardar captura nem abrir o editor.
+#[tauri::command]
+pub fn capture_text(rect: PixelRect, window: WebviewWindow, app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    let index = overlay_index(&window)?;
+    let image = {
+        let guard = state.capture.lock().unwrap();
+        let run = guard.as_ref().ok_or("não há captura em curso")?;
+        run.frozen.crop(index, rect).ok_or("a seleção está vazia")?
+    };
+    std::thread::spawn(move || {
+        let run = close_selection(&app);
+        // a janela do Toth volta ao sítio, sem passar à frente da janela do texto
+        if run.is_some_and(|r| r.restore_main) {
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.show();
+            }
+        }
+        crate::textcap::show(&app, &image);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn capture_cancel(app: AppHandle) {
+    cancel(&app);
+}

@@ -1,0 +1,322 @@
+// Copyright © 2026 Alex Felizardo.
+// Licença MIT: ver LICENSE. MIT License: see LICENSE.
+
+// Biblioteca: grelha com a miniatura atual de cada captura (com as anotações). Clicar abre no editor.
+// Pesquisa por nome, texto das anotações e texto reconhecido na imagem; filtro por data.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import { L, locale } from "./i18n";
+import { isHiddenFromStrip, setHiddenFromStrip } from "./strip";
+
+export interface LibraryItem {
+  path: string;
+  stem: string;
+  title: string | null;
+  annotationText: string;
+  recognizedText: string | null;
+  nameDateMs: number | null;
+  modifiedMs: number;
+  folderCapture: boolean;
+}
+
+interface LibraryView {
+  folder: string;
+  items: LibraryItem[];
+  shortcut: string;
+  pending: number;
+}
+
+interface Indexed {
+  path: string;
+  text: string | null;
+  pending: number;
+  problem: string | null;
+}
+
+export type DateFilter = "all" | "today" | "week" | "month" | "year";
+
+export interface MenuEntry {
+  label: string;
+  hint?: string;
+  enabled: boolean;
+  run: () => void;
+}
+
+export interface LibraryHost {
+  openPath(path: string): Promise<void>;
+  currentPath(): string | null;
+  /// A captura aberta foi para a Reciclagem: o editor fica vazio.
+  closeCapture(): void;
+  showError(message: string): void;
+  showMenu(x: number, y: number, entries: (MenuEntry | null)[]): void;
+}
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+let host: LibraryHost;
+let view: LibraryView | null = null;
+/// Miniaturas já pedidas: caminho + data de alteração → URL da imagem.
+const thumbs = new Map<string, string>();
+let observer: IntersectionObserver | null = null;
+
+/// Texto sem acentos nem maiúsculas, para comparar.
+export function fold(text: string): string {
+  return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+/// Nome a mostrar: o dado pelo utilizador, ou a data da captura por extenso, ou o nome do ficheiro.
+export function titleOf(item: LibraryItem): string {
+  if (item.title) return item.title;
+  if (item.nameDateMs === null) return item.stem;
+  return new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "medium" }).format(new Date(item.nameDateMs));
+}
+
+export function dateMatches(filter: DateFilter, date: Date, now: Date): boolean {
+  const day = 24 * 3600 * 1000;
+  switch (filter) {
+    case "all":
+      return true;
+    case "today":
+      return date.toDateString() === now.toDateString();
+    case "week":
+      return date.getTime() >= now.getTime() - 7 * day;
+    case "month":
+      return date.getTime() >= now.getTime() - 30 * day;
+    case "year":
+      return date.getFullYear() === now.getFullYear();
+  }
+}
+
+/// As capturas que batem com o texto (todas as palavras, em qualquer dos campos) e com a data.
+export function filterItems(items: LibraryItem[], query: string, date: DateFilter, now = new Date()): LibraryItem[] {
+  const words = query.split(" ").map(fold).filter((w) => w.length > 0);
+  return items.filter((item) => {
+    if (date !== "all" && !dateMatches(date, new Date(item.nameDateMs ?? item.modifiedMs), now)) return false;
+    if (words.length === 0) return true;
+    const hay = fold([titleOf(item), item.stem, item.annotationText, item.recognizedText ?? ""].join("\n"));
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+async function loadThumb(img: HTMLImageElement, item: LibraryItem): Promise<void> {
+  const key = `${item.path}|${item.modifiedMs}`;
+  let url = thumbs.get(key);
+  if (!url) {
+    try {
+      const raw = await invoke<ArrayBuffer | number[]>("library_preview", { path: item.path });
+      const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : Uint8Array.from(raw);
+      url = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: "image/png" }));
+      thumbs.set(key, url);
+    } catch {
+      return;
+    }
+  }
+  img.src = url;
+}
+
+function cell(item: LibraryItem): HTMLElement {
+  const el = document.createElement("div");
+  el.className = "library-cell";
+  el.dataset.path = item.path;
+  el.title = `${item.stem}.capture`;
+  if (host.currentPath() === item.path) el.classList.add("current");
+
+  const frame = document.createElement("div");
+  frame.className = "thumb";
+  const img = document.createElement("img");
+  img.alt = "";
+  img.draggable = false;
+  frame.append(img);
+  observer?.observe(frame);
+  (frame as HTMLElement & { load?: () => void }).load = () => void loadThumb(img, item);
+
+  const name = document.createElement("div");
+  name.className = "cell-title";
+  name.textContent = titleOf(item);
+  el.append(frame, name);
+  if (item.folderCapture) {
+    const old = document.createElement("div");
+    old.className = "cell-note";
+    old.textContent = L("formato antigo (pasta)");
+    el.append(old);
+  }
+
+  el.addEventListener("click", () => void openItem(item));
+  el.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    host.showMenu(e.clientX, e.clientY, [
+      { label: L("Abrir"), enabled: true, run: () => void openItem(item) },
+      isHiddenFromStrip(item.path)
+        ? { label: L("Mostrar na faixa de baixo"), enabled: true, run: () => void setHiddenFromStrip(item.path, false) }
+        : { label: L("Ocultar da faixa de baixo"), enabled: true, run: () => void setHiddenFromStrip(item.path, true) },
+      { label: L("Mostrar no Explorador"), enabled: true, run: () => void invoke("library_reveal", { path: item.path }).catch((err) => host.showError(String(err))) },
+      null,
+      { label: L("Mover para a Reciclagem"), enabled: true, run: () => void trashItem(item) },
+    ]);
+  });
+  return el;
+}
+
+async function openItem(item: LibraryItem): Promise<void> {
+  await host.openPath(item.path);
+  closeLibrary();
+}
+
+async function trashItem(item: LibraryItem): Promise<void> {
+  try {
+    const wasOpen = await invoke<boolean>("library_trash", { path: item.path });
+    if (wasOpen) host.closeCapture();
+  } catch (err) {
+    host.showError(String(err));
+  }
+  await reload();
+}
+
+function render(): void {
+  if (!view) return;
+  const grid = $("library-grid");
+  const emptyBox = $("library-empty");
+  const query = $<HTMLInputElement>("library-search").value;
+  const date = $<HTMLSelectElement>("library-date").value as DateFilter;
+  $("library-count").textContent = String(view.items.length);
+  $("library-clear").hidden = query.length === 0;
+  showPending();
+  observer?.disconnect();
+  observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        (entry.target as HTMLElement & { load?: () => void }).load?.();
+        observer?.unobserve(entry.target);
+      }
+    },
+    { root: grid, rootMargin: "200px" },
+  );
+  grid.replaceChildren();
+  const shown = filterItems(view.items, query, date);
+  if (view.items.length === 0) {
+    emptyBox.replaceChildren(heading(L("Ainda não há capturas")), note(L("Tire uma com %@ ou importe uma imagem.", view.shortcut)));
+  } else if (shown.length === 0) {
+    emptyBox.replaceChildren(heading(L("Nenhuma captura bate com a pesquisa")));
+    if (view.pending > 0) emptyBox.append(note(L("O texto das imagens ainda está a ser reconhecido.")));
+  }
+  emptyBox.hidden = shown.length > 0;
+  grid.hidden = shown.length === 0;
+  for (const item of shown) grid.append(cell(item));
+}
+
+function showPending(): void {
+  const el = $("library-pending");
+  el.hidden = !view || view.pending === 0;
+  if (view && view.pending > 0) el.textContent = L("A reconhecer o texto de %d capturas…", view.pending);
+}
+
+/// O núcleo acabou de reconhecer o texto de uma captura: passa a contar para a pesquisa.
+/// O texto já reconhecido nesta sessão, por captura. Uma listagem pedida antes de o texto ficar gravado chega sem
+/// ele: assim não se perde o que entretanto foi reconhecido.
+const recognized = new Map<string, string>();
+
+/// Junta à listagem o texto que já se conhece e conta as capturas que ainda esperam por reconhecimento.
+function applyRecognized(): void {
+  if (!view) return;
+  for (const item of view.items) {
+    if (item.recognizedText === null && recognized.has(item.path)) item.recognizedText = recognized.get(item.path)!;
+  }
+  view.pending = Math.min(view.pending, view.items.filter((i) => i.recognizedText === null).length);
+}
+
+function onIndexed(e: Indexed): void {
+  if (e.text !== null) recognized.set(e.path, e.text);
+  if (!view) return;
+  view.pending = e.pending;
+  applyRecognized();
+  if (!libraryIsOpen()) return;
+  // com uma pesquisa escrita, o resultado pode mudar; sem ela, só o aviso
+  if ($<HTMLInputElement>("library-search").value.trim().length > 0) render();
+  else showPending();
+}
+
+/// O texto reconhecido na imagem desta captura, se já o há (para o autoteste).
+export function recognizedTextOf(path: string): string | null {
+  return view?.items.find((i) => i.path === path)?.recognizedText ?? null;
+}
+
+/// Capturas à espera de reconhecimento de texto (para o autoteste).
+export function pendingText(): number {
+  return view?.pending ?? 0;
+}
+
+function heading(text: string): HTMLElement {
+  const el = document.createElement("h3");
+  el.textContent = text;
+  return el;
+}
+
+function note(text: string): HTMLElement {
+  const el = document.createElement("p");
+  el.className = "muted";
+  el.textContent = text;
+  return el;
+}
+
+async function reload(): Promise<void> {
+  try {
+    view = await invoke<LibraryView>("library_list");
+  } catch (err) {
+    host.showError(String(err));
+    return;
+  }
+  applyRecognized();
+  render();
+}
+
+async function importImages(): Promise<void> {
+  const picked = await open({ multiple: true, filters: [{ name: "Imagens", extensions: ["png", "jpg", "jpeg", "bmp", "gif", "webp"] }] });
+  const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+  if (paths.length === 0) return;
+  try {
+    const created = await invoke<string[]>("import_images", { paths });
+    if (created.length === 1) {
+      await host.openPath(created[0]);
+      closeLibrary();
+      return;
+    }
+  } catch (err) {
+    host.showError(`Não foi possível importar: ${String(err)}`);
+  }
+  await reload();
+}
+
+export function libraryIsOpen(): boolean {
+  return !$("library").hidden;
+}
+
+export async function openLibrary(): Promise<void> {
+  $("library").hidden = false;
+  await reload();
+  $<HTMLInputElement>("library-search").focus();
+}
+
+export function closeLibrary(): void {
+  $("library").hidden = true;
+}
+
+/// Os caminhos das capturas à vista na grelha (para o autoteste).
+export function shownPaths(): string[] {
+  return [...$("library-grid").querySelectorAll<HTMLElement>(".library-cell")].map((c) => c.dataset.path ?? "");
+}
+
+export function initLibrary(h: LibraryHost): void {
+  host = h;
+  void listen<Indexed>("library-indexed", (e) => onIndexed(e.payload));
+  $("library-close").addEventListener("click", closeLibrary);
+  $("library-import").addEventListener("click", () => void importImages());
+  $("library-search").addEventListener("input", render);
+  $("library-date").addEventListener("change", render);
+  $("library-clear").addEventListener("click", () => {
+    $<HTMLInputElement>("library-search").value = "";
+    render();
+  });
+}

@@ -1,0 +1,60 @@
+# Constrói os instaladores do Toth Preview quando se publica uma etiqueta `v*` (por exemplo v0.1.0) e junta-os a um
+# RASCUNHO de versão no GitHub. O rascunho só fica público quando alguém carregar em «Publish release».
+#
+# O macOS só se constrói num Mac: é por isso que esta parte corre nos servidores do GitHub. Os instaladores não são
+# assinados (não há certificados configurados): o Windows mostra o aviso do SmartScreen e o macOS pede para abrir
+# com o botão direito › Abrir.
+name: Versão
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  testes:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Testes do núcleo e da app
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          cargo test --workspace
+
+  instaladores:
+    needs: testes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sistema: windows-latest
+            argumentos: "--bundles nsis"
+          - sistema: macos-latest
+            argumentos: "--target universal-apple-darwin --bundles dmg"
+    runs-on: ${{ matrix.sistema }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.sistema == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Toth Preview ${{ github.ref_name }} (Beta)"
+          releaseBody: "Versão Beta do Toth Preview para Windows e macOS: pode ter falhas. Os instaladores não são assinados (ver o README para a primeira abertura). Quem usa Mac e quer a versão completa deve continuar no Toth oficial: https://github.com/LestatPirate/toth"
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.argumentos }}
