@@ -1,6 +1,6 @@
 [package]
 name = "toth-preview"
-version = "0.1.0"
+version = "0.1.1"
 description = "Toth Preview: captura, anotação, gravação e edição de ecrã, 100% local (Windows e macOS)"
 authors = ["Alex Felizardo"]
 license = "MIT"
@@ -33,5 +33,5 @@ sha2 = "0.10"
 sys-locale = "0.3"
 
 [target."cfg(windows)".dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_Storage_Xps", "Win32_System_WinRT", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_Storage_Xps", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_WinRT", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
 windows-version = "0.1"

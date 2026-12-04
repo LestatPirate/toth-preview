@@ -55,21 +55,145 @@ pub fn apply(app: &AppHandle) {
 }
 
 /// A barra de tarefas do Windows (e o Alt+Tab) mostra o ícone «grande» da janela, que o `set_icon` do Tauri não muda:
-/// põe-se aqui à mão. O ícone de uma app fixada na barra, com ela fechada, é sempre o do executável.
+/// põe-se aqui à mão. Para a app fixada na barra ficar com o mesmo ícone (e não aparecer um segundo botão ao lado, com
+/// o ícone do executável), a janela diz ao Windows como se chama, como se volta a abrir e que ícone usar.
 #[cfg(windows)]
 mod taskbar {
     use std::sync::Mutex;
     use tauri::{AppHandle, Manager};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand, PKEY_AppUserModel_RelaunchDisplayNameResource, PKEY_AppUserModel_RelaunchIconResource};
+    use windows::Win32::System::Variant::VT_LPWSTR;
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READWRITE};
+    use windows::Win32::UI::Shell::{IShellLinkW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellLink};
+    use windows::core::{HSTRING, Interface, PCWSTR};
+    use std::path::{Path, PathBuf};
+    use windows::Win32::System::Com::StructuredStorage::{PROPVAR_CHANGE_FLAGS, PROPVARIANT, PropVariantChangeType};
     use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, DestroyIcon, HICON, ICON_BIG, LR_DEFAULTCOLOR, SendMessageW, WM_SETICON};
 
     /// O ícone em uso (para o libertar quando se escolhe outro).
     static CURRENT: Mutex<isize> = Mutex::new(0);
     const SIDE: u32 = 256;
 
+    /// Um ficheiro .ico com a imagem em vários tamanhos (cada um guardado em PNG).
+    pub fn ico(image: &image::RgbaImage) -> Vec<u8> {
+        const SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
+        let pngs: Vec<Vec<u8>> = SIZES
+            .iter()
+            .filter_map(|&s| crate::capture::encode_png(&image::imageops::resize(image, s, s, image::imageops::FilterType::Lanczos3)).ok())
+            .collect();
+        let mut out = vec![0, 0, 1, 0, pngs.len() as u8, 0];
+        let mut offset = 6 + 16 * pngs.len();
+        for (png, &size) in pngs.iter().zip(&SIZES) {
+            // (0 quer dizer 256)
+            out.extend_from_slice(&[size as u8, size as u8, 0, 0, 1, 0, 32, 0]);
+            out.extend_from_slice(&(png.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(offset as u32).to_le_bytes());
+            offset += png.len();
+        }
+        pngs.iter().for_each(|png| out.extend_from_slice(png));
+        out
+    }
+
+    /// Os atalhos que o Windows pode mostrar para esta app: menu Iniciar, ambiente de trabalho e os fixados na
+    /// barra de tarefas.
+    fn shortcut_candidates(app: &AppHandle) -> Vec<PathBuf> {
+        let name = format!("{}.lnk", app.package_info().name);
+        let mut out = Vec::new();
+        if let Ok(roaming) = app.path().data_dir() {
+            out.push(roaming.join("Microsoft\\Windows\\Start Menu\\Programs").join(&name));
+            if let Ok(pinned) = std::fs::read_dir(roaming.join("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar")) {
+                out.extend(pinned.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"))));
+            }
+        }
+        if let Ok(desktop) = app.path().desktop_dir() {
+            out.push(desktop.join(&name));
+        }
+        out
+    }
+
+    /// Põe o ícone num atalho, se ele abrir este executável (os atalhos de outras apps não são tocados).
+    fn set_shortcut_icon(shortcut: &Path, exe: &Path, icon: &Path) -> Option<()> {
+        if !shortcut.is_file() {
+            return None;
+        }
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let file: IPersistFile = link.cast().ok()?;
+            file.Load(&HSTRING::from(shortcut), STGM_READWRITE).ok()?;
+            let mut target = [0u16; 1024];
+            link.GetPath(&mut target, std::ptr::null_mut(), 0).ok()?;
+            let target = String::from_utf16_lossy(&target[..target.iter().position(|&c| c == 0).unwrap_or(0)]);
+            if !target.eq_ignore_ascii_case(&exe.to_string_lossy()) {
+                return None;
+            }
+            let mut current = [0u16; 1024];
+            let mut index = 0;
+            let _ = link.GetIconLocation(&mut current, &mut index);
+            let current = String::from_utf16_lossy(&current[..current.iter().position(|&c| c == 0).unwrap_or(0)]);
+            if current.eq_ignore_ascii_case(&icon.to_string_lossy()) {
+                return Some(());
+            }
+            link.SetIconLocation(&HSTRING::from(icon), 0).ok()?;
+            file.Save(PCWSTR::null(), true).ok()?;
+        }
+        Some(())
+    }
+
+    /// Diz ao Windows que ícone mostrar para esta app fora da janela: nos atalhos (é o ícone deles que a barra de
+    /// tarefas usa quando a app está fixada) e, na janela principal, o que fixar: esta app, com o ícone escolhido.
+    fn set_pin_identity(app: &AppHandle, image: &image::RgbaImage) -> Option<()> {
+        let hwnd = app.get_webview_window("main")?.hwnd().ok()?;
+        let exe = std::env::current_exe().ok()?;
+        // (um nome por imagem: o Windows guarda os ícones em memória pelo caminho do ficheiro)
+        let data = ico(image);
+        let stamp: String = { use sha2::Digest; sha2::Sha256::digest(&data).iter().take(4).map(|b| format!("{b:02x}")).collect() };
+        let folder = crate::desk::settings_path(app).ok()?.parent()?.to_path_buf();
+        let file = folder.join(format!("AppIcon-Taskbar-{stamp}.ico"));
+        std::fs::create_dir_all(&folder).ok()?;
+        if !file.exists() {
+            std::fs::write(&file, data).ok()?;
+        }
+        if let Ok(entries) = std::fs::read_dir(&folder) {
+            for old in entries.filter_map(|e| e.ok().map(|e| e.path())) {
+                let name = old.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if name.starts_with("AppIcon-Taskbar") && name.ends_with(".ico") && old != file {
+                    let _ = std::fs::remove_file(old);
+                }
+            }
+        }
+        for shortcut in shortcut_candidates(app) {
+            let _ = set_shortcut_icon(&shortcut, &exe, &file);
+        }
+        let text = |s: &str| -> Option<PROPVARIANT> {
+            let mut out = PROPVARIANT::default();
+            unsafe { PropVariantChangeType(&mut out, &PROPVARIANT::from(s), PROPVAR_CHANGE_FLAGS(0), VT_LPWSTR) }.ok()?;
+            Some(out)
+        };
+        unsafe {
+            let store: IPropertyStore = SHGetPropertyStoreForWindow(HWND(hwnd.0 as _)).ok()?;
+            store.SetValue(&PKEY_AppUserModel_ID, &text(&app.config().identifier)?).ok()?;
+            store.SetValue(&PKEY_AppUserModel_RelaunchCommand, &text(&format!("\"{}\"", exe.display()))?).ok()?;
+            store.SetValue(&PKEY_AppUserModel_RelaunchDisplayNameResource, &text(&app.package_info().name)?).ok()?;
+            store.SetValue(&PKEY_AppUserModel_RelaunchIconResource, &text(&format!("{},0", file.display()))?).ok()?;
+            store.Commit().ok()?;
+            // (para os ícones já fixados irem buscar a imagem nova)
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+        }
+        Some(())
+    }
+
     pub fn apply(app: &AppHandle, png: &[u8]) {
         let Ok(image) = image::load_from_memory(png) else { return };
-        let small = image::imageops::resize(&image.to_rgba8(), SIDE, SIDE, image::imageops::FilterType::Lanczos3);
+        let image = image.to_rgba8();
+        if !app.state::<crate::AppState>().startup.testing() {
+            let (handle, copy) = (app.clone(), image.clone());
+            let _ = app.run_on_main_thread(move || {
+                let _ = set_pin_identity(&handle, &copy);
+            });
+        }
+        let small = image::imageops::resize(&image, SIDE, SIDE, image::imageops::FilterType::Lanczos3);
         let Ok(data) = crate::capture::encode_png(&small) else { return };
         // (um PNG serve de recurso de ícone desde o Windows Vista)
         let Ok(icon) = (unsafe { CreateIconFromResourceEx(&data, true, 0x0003_0000, SIDE as i32, SIDE as i32, LR_DEFAULTCOLOR) }) else { return };
