@@ -145,6 +145,10 @@ pub struct Settings {
     pub library_strip_visible: bool,
     /// Capturas ocultas da faixa (nomes de ficheiro); continuam na biblioteca.
     pub strip_hidden: Vec<String>,
+    /// Gravar o áudio do sistema nos vídeos (a última escolha na barra da gravação).
+    pub video_system_audio: bool,
+    /// Gravar o microfone nos vídeos.
+    pub video_microphone: bool,
 }
 
 impl Default for Settings {
@@ -159,6 +163,8 @@ impl Default for Settings {
             crash_seen_until: None,
             library_strip_visible: true,
             strip_hidden: Vec::new(),
+            video_system_audio: true,
+            video_microphone: false,
         }
     }
 }

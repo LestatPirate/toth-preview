@@ -19,8 +19,8 @@ Os instaladores (Beta) estão em [Releases](https://github.com/LestatPirate/toth
 
 ### O que ainda falta
 
-- **Nos dois sistemas:** gravação de vídeo e editor de vídeo.
-- **Só no macOS**, nesta versão: reconhecimento de texto (capturar texto, texto da imagem, pesquisa pelo texto das capturas) e captura isolada de uma janela com sombra (a janela é recortada do ecrã). A versão para macOS é construída automaticamente e ainda não foi testada num Mac: conte com arestas por limar.
+- **Nos dois sistemas:** o editor de vídeo. Os vídeos gravados abrem, por agora, num leitor simples (ver e exportar).
+- **Só no macOS**, nesta versão: gravação de vídeo, reconhecimento de texto (capturar texto, texto da imagem, pesquisa pelo texto das capturas) e captura isolada de uma janela com sombra (a janela é recortada do ecrã). A versão para macOS é construída automaticamente e ainda não foi testada num Mac: conte com arestas por limar.
 
 ## Desenvolver
 

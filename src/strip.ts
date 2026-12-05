@@ -7,7 +7,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { L } from "./i18n";
 import { iconSvg, setIcon } from "./icons";
-import type { LibraryItem, MenuEntry } from "./library";
+import { videoBadge, type LibraryItem, type MenuEntry } from "./library";
 
 export interface StripHost {
   openPath(path: string): Promise<void>;
@@ -103,6 +103,7 @@ function cell(item: LibraryItem): HTMLElement {
   img.alt = "";
   img.draggable = false;
   el.append(img);
+  if (item.video) el.append(videoBadge(item));
   void loadThumb(img, item);
   el.append(
     chip("eyeOff", L("Ocultar da faixa (fica na biblioteca)"), () => void setHiddenFromStrip(item.path, true)),

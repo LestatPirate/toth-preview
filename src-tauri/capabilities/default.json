@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Permissões da janela principal e das janelas de seleção",
-  "windows": ["main", "overlay-*", "text", "scroll-*"],
+  "windows": ["main", "overlay-*", "text", "scroll-*", "video-*"],
   "permissions": ["core:default", "dialog:allow-open", "dialog:allow-save", "dialog:allow-ask", "dialog:allow-message"]
 }

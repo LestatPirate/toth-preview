@@ -431,6 +431,19 @@ async function captureScroll(): Promise<void> {
   }
 }
 
+/// «Vídeo»: a seleção fecha e aparece a barra da gravação sobre a área (ou a janela) escolhida.
+async function captureVideo(): Promise<void> {
+  const rect = targetRect();
+  if (done || !rect) return;
+  done = true;
+  try {
+    const windowId = selection ? picked : suggestion?.kind === "window" ? suggestion.id : null;
+    await invoke("capture_video", { rect, windowId });
+  } catch {
+    done = false;
+  }
+}
+
 /// «Texto»: o texto da área é reconhecido e copiado; não se guarda captura.
 async function captureText(): Promise<void> {
   const rect = targetRect();
@@ -573,6 +586,7 @@ async function start(): Promise<void> {
   document.getElementById("cancel")!.addEventListener("click", cancel);
   document.getElementById("text")!.addEventListener("click", () => void captureText());
   document.getElementById("scroll")!.addEventListener("click", () => void captureScroll());
+  document.getElementById("video")!.addEventListener("click", () => void captureVideo());
   await listen("overlay-clear", () => {
     selection = null;
     suggestion = null;

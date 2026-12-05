@@ -498,6 +498,30 @@ pub fn capture_scroll(rect: PixelRect, window: WebviewWindow, app: AppHandle, st
     Ok(())
 }
 
+/// «Vídeo»: a seleção fecha e aparece a barra da gravação sobre a área escolhida (ou a janela escolhida, que é
+/// então gravada sozinha, mesmo tapada).
+#[tauri::command]
+pub fn capture_video(rect: PixelRect, window_id: Option<u32>, window: WebviewWindow, app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    let index = overlay_index(&window)?;
+    let (rect, origin, screen, scale) = {
+        let guard = state.capture.lock().unwrap();
+        let run = guard.as_ref().ok_or("não há captura em curso")?;
+        let m = run.frozen.monitors.get(index).ok_or("ecrã desconhecido")?;
+        let rect = capture::clamp(rect, m.width(), m.height()).ok_or("a seleção está vazia")?;
+        (rect, (m.x, m.y), (m.width(), m.height()), (m.scale * 100.0).round() / 100.0)
+    };
+    std::thread::spawn(move || {
+        let restore_main = close_selection(&app).is_some_and(|r| r.restore_main);
+        set_busy(true);
+        if let Err(message) = crate::videocap::start(&app, origin, screen, rect, window_id, scale, restore_main) {
+            set_busy(false);
+            show_main(&app);
+            let _ = app.emit_to("main", "capture-error", message);
+        }
+    });
+    Ok(())
+}
+
 /// «Texto»: reconhece o texto da área escolhida e mostra-o já copiado, sem guardar captura nem abrir o editor.
 #[tauri::command]
 pub fn capture_text(rect: PixelRect, window: WebviewWindow, app: AppHandle, state: State<AppState>) -> Result<(), String> {

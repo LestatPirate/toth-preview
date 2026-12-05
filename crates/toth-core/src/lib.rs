@@ -7,6 +7,7 @@
 //! uma captura gravada por uma versão abre na outra.
 
 pub mod area_mask;
+pub mod audio;
 pub mod container;
 pub mod edit;
 pub mod error;
@@ -14,6 +15,7 @@ pub mod geometry;
 pub mod inpaint;
 pub mod model;
 pub mod package;
+pub mod recording;
 pub mod scroll;
 mod shape_ops;
 pub mod zip;

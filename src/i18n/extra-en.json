@@ -63,5 +63,13 @@
   "Clique numa cor para selecionar os píxeis parecidos; arraste para ir apanhando mais zonas. Shift junta, Alt tira.": "Click a color to select similar pixels; drag to keep picking up more areas. Shift adds, Alt subtracts.",
   "Arraste para selecionar (Shift junta, Alt tira). Depois: arraste de dentro para a mover como objeto, ou use os botões. Esc limpa.": "Drag to select (Shift adds, Alt subtracts). Then: drag from inside to move it as an object, or use the buttons. Esc clears.",
   "Número desta etapa": "This step's number",
-  "Arraste a imagem para a mover, os cantos para a redimensionar (Shift inverte «manter proporção»; os lados mudam só uma medida) e a alça redonda para a rodar. A imagem original nunca é alterada.": "Drag the image to move it, the corners to resize it (Shift inverts “keep proportions”; the sides change one dimension only) and the round handle to rotate it. The original image is never changed."
+  "Arraste a imagem para a mover, os cantos para a redimensionar (Shift inverte «manter proporção»; os lados mudam só uma medida) e a alça redonda para a rodar. A imagem original nunca é alterada.": "Drag the image to move it, the corners to resize it (Shift inverts “keep proportions”; the sides change one dimension only) and the round handle to rotate it. The original image is never changed.",
+  "Parar e abrir o vídeo": "Stop and open the video",
+  "O microfone não ligou. Confirme que há um microfone e que o Windows deixa as aplicações usá-lo (Definições › Privacidade e segurança › Microfone). O vídeo grava sem microfone.": "The microphone did not start. Check that there is a microphone and that Windows lets apps use it (Settings › Privacy & security › Microphone). The video records without microphone.",
+  "O áudio do sistema não ligou: o vídeo grava sem ele.": "System audio did not start: the video records without it.",
+  "Exportar…": "Export…",
+  "O editor de vídeo ainda não existe nesta versão: por agora pode ver o vídeo e exportá-lo.": "The video editor does not exist in this version yet: for now you can watch the video and export it.",
+  "Não foi possível abrir o vídeo": "Could not open the video",
+  "Este vídeo não pôde ser reproduzido.": "This video could not be played.",
+  "A gravação de vídeo ainda não está disponível nesta versão para este sistema.": "Video recording is not available in this version for this system yet."
 }

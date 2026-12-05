@@ -9,10 +9,19 @@ mod desk;
 mod fx;
 mod lang;
 mod library;
+#[cfg(windows)]
+mod audiorec;
+#[cfg(windows)]
+mod mp4;
+#[cfg(windows)]
+mod recorder;
+#[cfg(windows)]
+mod screenrec;
 mod ocr;
 mod scrollcap;
 mod textcap;
 mod uninstall;
+mod videocap;
 mod updates;
 mod settings;
 mod shots;
@@ -126,6 +135,7 @@ struct AppState {
     area: Mutex<areas::AreaState>,
     /// A captura com rolagem em curso.
     scroll: Mutex<Option<scrollcap::ScrollRun>>,
+    video: Mutex<Option<videocap::VideoRun>>,
     /// O reconhecimento de texto das capturas da biblioteca, em segundo plano.
     indexer: desk::Indexer,
     /// A versão nova encontrada na última verificação de atualizações.
@@ -449,6 +459,34 @@ pub fn run() {
         }
         return;
     }
+    // Diagnóstico: `--record-test <saída.mp4> <segundos> [mic]` grava um canto do ecrã principal (com o áudio do
+    // sistema e, com `mic`, o microfone), diz o que ficou no ficheiro e sai.
+    #[cfg(windows)]
+    if args.len() >= 3 && args[0] == "--record-test" {
+        let seconds: f64 = args[2].parse().unwrap_or(3.0);
+        let target = screenrec::Target::Region { screen_x: 0, screen_y: 0, x: 100, y: 100, width: 801, height: 601 };
+        let outcome = recorder::Recorder::start(target, args[1].clone().into(), true, args.get(3).is_some_and(|a| a == "mic")).and_then(|(rec, problems)| {
+            problems.iter().for_each(|(source, e)| println!("sem {source:?}: {e}"));
+            println!("a gravar {}x{}", rec.size().0, rec.size().1);
+            std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+            println!("progresso: {:.2} s; volume máximo ouvido (sistema, microfone): {:?}", rec.progress().seconds, rec.progress().peaks);
+            rec.finish(false).map(|r| r.seconds)
+        });
+        match outcome.and_then(|end| mp4::probe(std::path::Path::new(&args[1])).map(|info| (end, info))) {
+            Ok((end, info)) => {
+                println!("gravado {end:.2} s; ficheiro: {info:?}");
+                // (um fotograma a preto e branco ao lado, para se ver o que ficou gravado)
+                if let Ok((w, h, luma)) = mp4::luma_frame(std::path::Path::new(&args[1]), end / 2.0) {
+                    let _ = image::GrayImage::from_raw(w, h, luma).map(|i| i.save(format!("{}.png", args[1])));
+                }
+            }
+            Err(e) => {
+                println!("ERRO: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let startup = StartupArgs::parse(&args);
     let testing = startup.testing();
     if testing {
@@ -472,7 +510,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(shots::shortcut_plugin())
-        .manage(AppState { session: Mutex::new(None), startup, capture: Mutex::new(None), settings: Mutex::new(settings::Settings::default()), text_capture: Mutex::new(None), scroll: Mutex::new(None), area: Mutex::new(areas::AreaState::default()), indexer: desk::Indexer::default(), update: Mutex::new(None), uninstall: Mutex::new(None) })
+        .manage(AppState { session: Mutex::new(None), startup, capture: Mutex::new(None), settings: Mutex::new(settings::Settings::default()), text_capture: Mutex::new(None), scroll: Mutex::new(None), video: Mutex::new(None), area: Mutex::new(areas::AreaState::default()), indexer: desk::Indexer::default(), update: Mutex::new(None), uninstall: Mutex::new(None) })
         .setup(move |app| {
             if let Ok(path) = desk::settings_path(app.handle()) {
                 *app.state::<AppState>().settings.lock().unwrap() = settings::Settings::load(&path);
@@ -514,6 +552,15 @@ pub fn run() {
             scrollcap::scroll_save_single,
             scrollcap::scroll_cancel,
             scrollcap::open_scroll_test,
+            shots::capture_video,
+            videocap::video_status,
+            videocap::video_record,
+            videocap::video_pause,
+            videocap::video_toggle,
+            videocap::video_stop,
+            videocap::video_cancel,
+            videocap::video_open,
+            videocap::video_export,
             textcap::text_capture_info,
             textcap::text_capture_image,
             textcap::text_capture_copy,

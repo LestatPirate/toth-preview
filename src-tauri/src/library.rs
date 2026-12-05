@@ -31,6 +31,10 @@ pub struct LibraryItem {
     pub modified_ms: i64,
     /// Captura antiga, numa pasta em vez de um ficheiro.
     pub folder_capture: bool,
+    /// É um vídeo (um pacote `.tothvideo`) e não uma captura de imagem.
+    pub video: bool,
+    /// Duração do vídeo, em segundos, se for conhecida.
+    pub seconds: Option<f64>,
 }
 
 impl LibraryItem {
@@ -67,6 +71,25 @@ fn read_item(path: &Path) -> LibraryItem {
         name_date_ms: date_from_name(&stem).and_then(|d| Local.from_local_datetime(&d).earliest()).map(|d| d.timestamp_millis()),
         modified_ms: modified_ms(path),
         folder_capture: CaptureContainer::is_folder_capture(path),
+        video: false,
+        seconds: None,
+        stem,
+    }
+}
+
+/// Um vídeo da biblioteca: não tem anotações nem texto para reconhecer.
+fn read_video(path: &Path) -> LibraryItem {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    LibraryItem {
+        path: path.to_string_lossy().into_owned(),
+        title: None,
+        annotation_text: String::new(),
+        recognized_text: Some(String::new()),
+        name_date_ms: date_from_name(&stem).and_then(|d| Local.from_local_datetime(&d).earliest()).map(|d| d.timestamp_millis()),
+        modified_ms: modified_ms(path),
+        folder_capture: false,
+        video: true,
+        seconds: crate::videocap::read_info(path).map(|i| i.seconds),
         stem,
     }
 }
@@ -76,8 +99,13 @@ pub fn list(folder: &Path) -> Vec<LibraryItem> {
     let Ok(dir) = std::fs::read_dir(folder) else { return Vec::new() };
     let mut items: Vec<LibraryItem> = dir
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| extension(p) == "capture" && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
-        .map(|p| read_item(&p))
+        .filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
+        .filter_map(|p| match extension(&p).as_str() {
+            "capture" => Some(read_item(&p)),
+            // (um pacote de vídeo só conta se tiver o vídeo lá dentro)
+            crate::videocap::PACKAGE_EXTENSION if crate::videocap::media_file(&p).is_some() => Some(read_video(&p)),
+            _ => None,
+        })
         .collect();
     items.sort_by(|a, b| b.sort_key().cmp(&a.sort_key()).then_with(|| b.stem.cmp(&a.stem)));
     items

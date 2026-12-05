@@ -1111,3 +1111,61 @@ button:disabled {
 .panel .row.tight {
   flex-wrap: wrap;
 }
+/* ---- Vídeos: o leitor simples e as marcas nas miniaturas */
+
+.player-panel {
+  width: min(1100px, 94vw);
+  max-height: 92vh;
+}
+
+#player-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#player-video {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  max-height: calc(92vh - 110px);
+  background: #000;
+}
+
+.player-note {
+  margin: 0;
+  padding: 8px 14px 10px;
+  font-size: 12px;
+}
+
+.thumb,
+.strip-cell {
+  position: relative;
+}
+
+.video-badge {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px 1px 4px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  pointer-events: none;
+}
+
+.video-badge .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.strip-cell .video-badge {
+  left: 3px;
+  bottom: 3px;
+}

@@ -158,9 +158,10 @@ pub fn library_list(app: AppHandle, state: State<AppState>) -> Result<LibraryVie
 }
 
 /// O caminho, se for uma captura da pasta das capturas.
-fn library_path(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
+pub fn library_path(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(path);
-    if !library::is_inside(&shots::library_folder(app)?, &path) || !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("capture")) {
+    let ours = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("capture")) || crate::videocap::is_package(&path);
+    if !library::is_inside(&shots::library_folder(app)?, &path) || !ours {
         return Err("esta captura não está na pasta das capturas".into());
     }
     Ok(path)
@@ -170,6 +171,9 @@ fn library_path(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
 #[tauri::command]
 pub fn library_preview(path: String, app: AppHandle) -> Result<Response, String> {
     let path = library_path(&app, &path)?;
+    if crate::videocap::is_package(&path) {
+        return std::fs::read(path.join(crate::videocap::POSTER_FILE)).map(Response::new).map_err(|_| "o vídeo não tem miniatura".to_string());
+    }
     let data = CaptureContainer::read_entry(package::PREVIEW_FILE, &path)
         .or_else(|| CaptureContainer::read_entry(package::ORIGINAL_FILE, &path))
         .ok_or("a captura não tem imagem")?;

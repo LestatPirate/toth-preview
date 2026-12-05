@@ -8,6 +8,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { closeLibrary, filterItems, fold, initLibrary, libraryIsOpen, openLibrary, pendingText, recognizedTextOf, shownPaths, type LibraryItem } from "./library";
 import { applyShortcut, closePrefs, currentSettings, initPrefs, openPrefs, prefsAreOpen, selectedIcon } from "./prefs";
 import { checkCrashAtLaunch, checkUpdates } from "./extras";
+import { initPlayer, isVideoPath, openVideo } from "./player";
 import { L, applyLanguage, initLanguage, locale } from "./i18n";
 import { applyIcons, setIcon, type IconName } from "./icons";
 import { alertIsOpen, cancelAlert } from "./sheet";
@@ -1756,6 +1757,11 @@ function escape(): void {
 // ---- Abrir, exportar e arranque
 
 async function openPath(path: string): Promise<void> {
+  // os vídeos abrem no leitor, por cima do editor
+  if (isVideoPath(path)) {
+    await openVideo(path);
+    return;
+  }
   try {
     source = await loadCapture(path);
   } catch (err) {
@@ -2694,6 +2700,11 @@ function startCapture(mode: "region" | "window" | "screen"): void {
 function bindCapture(): void {
   $("capture").addEventListener("click", () => startCapture("region"));
   void listen<string>("capture-created", (e) => void openPath(e.payload));
+  void listen<string>("video-created", (e) => {
+    void refreshStrip();
+    void openVideo(e.payload);
+  });
+  initPlayer({ showError });
   void listen<string>("open-path", (e) => void openPath(e.payload));
   void listen<string>("capture-error", (e) => showError(e.payload));
   void listen("show-library", () => {
@@ -2730,7 +2741,7 @@ async function librarySelfTest(): Promise<void> {
 
   // a pesquisa: sem acentos nem maiúsculas, todas as palavras, em qualquer campo; e o filtro por data
   const sample = (stem: string, extra: Partial<LibraryItem> = {}): LibraryItem => ({
-    path: stem, stem, title: null, annotationText: "", recognizedText: null, nameDateMs: null, modifiedMs: 0, folderCapture: false, ...extra,
+    path: stem, stem, title: null, annotationText: "", recognizedText: null, nameDateMs: null, modifiedMs: 0, folderCapture: false, video: false, seconds: null, ...extra,
   });
   check("fold", fold("Ação À Mão") === "acao a mao");
   const now = new Date(2026, 11, 4, 12, 0, 0);

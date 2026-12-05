@@ -453,6 +453,21 @@
     </div>
 
     <div id="context-menu" class="context-menu" role="menu" hidden></div>
+    <div id="player" class="sheet" hidden>
+      <div class="sheet-panel player-panel" role="dialog" aria-label="Vídeo">
+        <div class="sheet-header">
+          <h2 id="player-title" data-no-l></h2>
+          <span id="player-info" class="muted" data-no-l></span>
+          <span class="spacer"></span>
+          <button id="player-reveal" type="button">Mostrar no Explorador</button>
+          <button id="player-export" type="button" data-icon="export">Exportar…</button>
+          <button id="player-close" type="button" title="Fechar (Esc)" data-icon="close">Fechar</button>
+        </div>
+        <video id="player-video" controls></video>
+        <p class="muted player-note">O editor de vídeo ainda não existe nesta versão: por agora pode ver o vídeo e exportá-lo.</p>
+      </div>
+    </div>
+
     <div id="error" class="error" hidden></div>
   </body>
 </html>

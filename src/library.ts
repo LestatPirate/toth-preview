@@ -8,6 +8,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { L, locale } from "./i18n";
+import { iconSvg } from "./icons";
+import { durationText } from "./player";
 import { isHiddenFromStrip, setHiddenFromStrip } from "./strip";
 
 export interface LibraryItem {
@@ -19,6 +21,19 @@ export interface LibraryItem {
   nameDateMs: number | null;
   modifiedMs: number;
   folderCapture: boolean;
+  /// É um vídeo (um pacote `.tothvideo`).
+  video: boolean;
+  seconds: number | null;
+}
+
+/// A marca que distingue um vídeo nas miniaturas: um triângulo e, se for conhecida, a duração.
+export function videoBadge(item: LibraryItem): HTMLElement {
+  const badge = document.createElement("span");
+  badge.className = "video-badge";
+  badge.dataset.noL = "";
+  badge.innerHTML = iconSvg("play");
+  if (item.seconds !== null) badge.append(durationText(item.seconds));
+  return badge;
 }
 
 interface LibraryView {
@@ -120,7 +135,7 @@ function cell(item: LibraryItem): HTMLElement {
   const el = document.createElement("div");
   el.className = "library-cell";
   el.dataset.path = item.path;
-  el.title = `${item.stem}.capture`;
+  el.title = `${item.stem}.${item.video ? "tothvideo" : "capture"}`;
   if (host.currentPath() === item.path) el.classList.add("current");
 
   const frame = document.createElement("div");
@@ -129,6 +144,7 @@ function cell(item: LibraryItem): HTMLElement {
   img.alt = "";
   img.draggable = false;
   frame.append(img);
+  if (item.video) frame.append(videoBadge(item));
   observer?.observe(frame);
   (frame as HTMLElement & { load?: () => void }).load = () => void loadThumb(img, item);
 

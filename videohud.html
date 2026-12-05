@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="pt">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Toth Preview</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f4f4f5;
+        --fg: #18181b;
+        --muted: #6b6b73;
+        --border: #d9d9de;
+        --hover: #e4e4ea;
+        --red: #ff3b30;
+        --orange: #d97706;
+        font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #26262a;
+          --fg: #f4f4f5;
+          --muted: #a1a1aa;
+          --border: #3a3a40;
+          --hover: #3a3a42;
+        }
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--fg);
+        overflow: hidden;
+        user-select: none;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 52px;
+        padding: 0 10px;
+        box-sizing: border-box;
+      }
+      button {
+        font: inherit;
+        font-size: 12px;
+        color: inherit;
+        display: inline-grid;
+        place-items: center;
+        width: 36px;
+        height: 34px;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        background: transparent;
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--hover);
+      }
+      /* `hidden` esconde sempre, mesmo em elementos com `display` próprio */
+      [hidden] {
+        display: none !important;
+      }
+      button.off {
+        color: var(--muted);
+      }
+      #record {
+        display: inline-flex;
+        gap: 6px;
+        width: auto;
+        padding: 0 12px 0 9px;
+        color: #fff;
+        background: var(--red);
+        font-weight: 600;
+      }
+      #record:hover {
+        filter: brightness(1.08);
+      }
+      #time {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        width: 78px;
+        white-space: nowrap;
+        font-size: 14px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      #time.paused {
+        color: var(--orange);
+      }
+      #time::before {
+        content: "";
+        display: inline-block;
+        flex: none;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--red);
+      }
+      #time.paused::before {
+        background: var(--orange);
+      }
+      .separator {
+        width: 1px;
+        height: 22px;
+        margin: 0 3px;
+        background: var(--border);
+      }
+      #message {
+        margin: 0;
+        padding: 0 14px 10px;
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--orange);
+      }
+    </style>
+    <script type="module" src="/src/videohud.ts" defer></script>
+  </head>
+  <body>
+    <div class="row">
+      <button id="record" type="button" title="Gravar" data-icon="record" data-icon-label>Gravar</button>
+      <span id="time" hidden data-no-l>00:00</span>
+      <button id="pause" type="button" title="Pausar" hidden></button>
+      <button id="stop" type="button" title="Parar e abrir o vídeo" data-icon="stop" hidden></button>
+      <span class="separator"></span>
+      <button id="system" type="button"></button>
+      <button id="microphone" type="button"></button>
+      <span class="separator"></span>
+      <button id="cancel" type="button" title="Cancelar" data-icon="close"></button>
+    </div>
+    <p id="message" hidden data-no-l></p>
+  </body>
+</html>

@@ -11,7 +11,7 @@ export default defineConfig(() => ({
   // 1. prevent Vite from obscuring rust errors
   clearScreen: false,
   // várias páginas: o editor, a seleção da captura, o texto capturado e a captura com rolagem
-  build: { rollupOptions: { input: { main: "index.html", overlay: "overlay.html", text: "text.html", scrollhud: "scrollhud.html", scrollframe: "scrollframe.html", scrolltest: "scrolltest.html" } } },
+  build: { rollupOptions: { input: { main: "index.html", overlay: "overlay.html", text: "text.html", scrollhud: "scrollhud.html", scrollframe: "scrollframe.html", scrolltest: "scrolltest.html", videohud: "videohud.html", videoframe: "videoframe.html" } } },
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
     port: 1420,
