@@ -120,5 +120,13 @@
   "Marque primeiro a anotação que deve seguir.": "First select the annotation that should follow.",
   "Esta anotação é nova: volte ao vídeo, ponha a reprodução perto do fim dela e abra «Anotar» outra vez para a fazer seguir.": "This annotation is new: go back to the video, put the playhead near its end and open “Annotate” again to make it follow.",
   "Feito: no vídeo, a anotação desloca-se do início até aqui.": "Done: in the video, the annotation moves from its start to here.",
-  "Feito: a anotação deixa de seguir e fica parada.": "Done: the annotation stops following and stays still."
+  "Feito: a anotação deixa de seguir e fica parada.": "Done: the annotation stops following and stays still.",
+  "Distribuir": "Distribute",
+  "O Toth precisa da permissão «Gravação de ecrã»": "Toth needs the “Screen Recording” permission",
+  "1. Carregue em «Autorizar…»: abrem-se as Definições do Sistema, em Privacidade e segurança › Gravação de ecrã e áudio do sistema.\n2. Ligue o «Toth Preview» na lista.\n3. Carregue em «Reiniciar o Toth»: a permissão só passa a valer quando a app volta a abrir (fechar a janela não chega, porque o Toth continua na barra de menus).\n\nSe o Toth já está ligado na lista e mesmo assim continua a pedir (acontece depois de instalar uma versão nova), carregue em «Repor a permissão» e autorize de novo.": "1. Click “Authorize…”: System Settings opens at Privacy & Security › Screen & System Audio Recording.\n2. Turn on “Toth Preview” in the list.\n3. Click “Restart Toth”: the permission only takes effect when the app opens again (closing the window is not enough, because Toth stays in the menu bar).\n\nIf Toth is already on in the list and still keeps asking (it happens after installing a new version), click “Reset permission” and authorize again.",
+  "Autorizar…": "Authorize…",
+  "Repor a permissão": "Reset permission",
+  "Reiniciar o Toth": "Restart Toth",
+  "Capturar uma região do ecrã (%@)": "Capture a region of the screen (%@)",
+  "Capturar uma região do ecrã": "Capture a region of the screen"
 }

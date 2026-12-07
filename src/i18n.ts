@@ -8,6 +8,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import extra from "./i18n/extra-en.json";
 import mac from "./i18n/mac-en.json";
+import { isMac, platformText } from "./platform";
 
 export type Language = "pt" | "en";
 
@@ -29,19 +30,26 @@ export function locale(): string {
 
 /// A frase no idioma em vigor. `%@` e `%d` são substituídos pelos argumentos, pela ordem.
 export function L(key: string, ...args: (string | number)[]): string {
-  const text = current === "en" ? (EN[key] ?? key) : key;
+  const text = platformText(current === "en" ? (EN[key] ?? key) : key);
   if (args.length === 0) return text;
   let i = 0;
   return text.replace(/%[@d]/g, () => String(args[i++] ?? ""));
 }
 
 /// A tradução de um texto do ecrã, se for uma frase conhecida (os espaços à volta ficam como estão).
-function translated(text: string): string | null {
+function translatedOnly(text: string): string | null {
+  if (current !== "en") return null;
   const key = text.replace(/\s+/g, " ").trim();
   if (key.length === 0) return null;
   const found = EN[key];
   if (found === undefined || found === key) return null;
   return text.replace(/\S[\s\S]*\S|\S/, found);
+}
+
+/// O texto como deve aparecer: traduzido (em inglês) e com os nomes e teclas deste sistema. `null` se já está certo.
+function translated(text: string): string | null {
+  const out = platformText(translatedOnly(text) ?? text);
+  return out === text ? null : out;
 }
 
 /// O texto dentro de `data-no-l` é do utilizador (nomes, anotações): nunca se traduz.
@@ -73,7 +81,8 @@ export function applyLanguage(lang: Language): void {
   document.documentElement.lang = lang;
   observer?.disconnect();
   observer = null;
-  if (lang !== "en") return;
+  // (no Mac a passagem faz-se sempre: é ela que troca «Ctrl» por «⌘» e os nomes do sistema)
+  if (lang !== "en" && !isMac) return;
   translateTree(document.documentElement);
   observer = new MutationObserver((records) => {
     for (const r of records) {

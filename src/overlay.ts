@@ -9,6 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { initLanguage } from "./i18n";
 import { applyIcons } from "./icons";
+import { initTooltips } from "./tooltip";
 
 interface Box {
   x: number;
@@ -561,6 +562,7 @@ async function runScript(script: string): Promise<void> {
 
 async function start(): Promise<void> {
   await initLanguage();
+  initTooltips();
   info = await invoke<OverlayInfo>("overlay_info");
   const raw = await invoke<ArrayBuffer | number[]>("overlay_image");
   const bytes = raw instanceof ArrayBuffer ? new Uint8ClampedArray(raw) : Uint8ClampedArray.from(raw);
@@ -597,10 +599,15 @@ async function start(): Promise<void> {
   });
 
   // só aparece com o ecrã congelado já desenhado (sem clarão)
-  await new Promise((r) => requestAnimationFrame(() => r(null)));
+  // (no macOS uma janela ainda invisível não recebe `requestAnimationFrame`: o temporizador garante que se avança)
+  await new Promise((r) => {
+    requestAnimationFrame(() => r(null));
+    setTimeout(() => r(null), 80);
+  });
   await invoke("overlay_ready");
   // a janela pode mudar de tamanho ao aparecer (escala do ecrã): volta a medir
   setTimeout(layout, 120);
+  setTimeout(() => void invoke("overlay_trace", { message: `página: ${window.innerWidth}×${window.innerHeight} (escala ${window.devicePixelRatio}); imagem ${info.width}×${info.height}` }), 200);
   if (info.script) setTimeout(() => void runScript(info.script!), 250);
 }
 

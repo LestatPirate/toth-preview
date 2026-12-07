@@ -22,6 +22,7 @@ mod screenrec;
 #[cfg(windows)]
 mod videoexport;
 mod ocr;
+mod permission;
 mod scrollcap;
 mod textcap;
 mod uninstall;
@@ -584,6 +585,7 @@ pub fn run() {
             shots::overlay_image,
             shots::overlay_ready,
             shots::overlay_selecting,
+            shots::overlay_trace,
             shots::overlay_element,
             shots::capture_confirm,
             shots::capture_cancel,
@@ -674,6 +676,10 @@ pub fn run() {
             uninstall::uninstall_info,
             uninstall::uninstall,
             uninstall::uninstall_quit,
+            permission::screen_permission,
+            permission::screen_permission_request,
+            permission::screen_permission_reset,
+            permission::app_relaunch,
             app_info,
             startup_args,
             open_capture,

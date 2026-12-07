@@ -1525,3 +1525,74 @@ button:disabled {
   border-color: var(--accent);
   color: #fff;
 }
+/* ---- Painel da direita: sem texto de ajuda à vista. As notas ficam reduzidas a um «i» no canto da secção e o texto
+   aparece ao parar o rato por cima (src/tooltip.ts). */
+.panel section,
+.panel #canvas-area,
+.panel #canvas-image {
+  position: relative;
+}
+
+.panel .tip-note {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+  font-size: 0;
+  cursor: help;
+  opacity: 0.75;
+}
+
+.panel .tip-note::before {
+  content: "i";
+  font: 700 10px/1 ui-rounded, system-ui, sans-serif;
+  color: var(--muted);
+}
+
+.panel .tip-note:hover {
+  opacity: 1;
+}
+
+.panel .tip-note[hidden],
+.panel .tip-note:empty,
+.panel #quick-empty {
+  display: none;
+}
+
+.panel #canvas-area .tip-note,
+.panel #canvas-image .tip-note {
+  top: 10px;
+}
+
+.panel #ocr-panel .tip-note ~ .tip-note {
+  right: 22px;
+}
+
+/* filas de botões com ícone (rotação, alinhar, distribuir): todos do mesmo tamanho e alinhados pela mesma coluna */
+.panel .row.tight .icon-button {
+  width: 32px;
+  height: 28px;
+  padding: 0;
+}
+
+.panel .row.tight .icon-button .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.panel .row > span.unit {
+  width: auto;
+  color: var(--muted);
+}
+
+.panel section > h2 {
+  padding-right: 20px;
+}

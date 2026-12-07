@@ -49,7 +49,17 @@ Autotestes dentro da app (usam pasta, preferências e perfil de WebView de teste
 
 ## Estado no macOS (o que há para fazer num Mac)
 
-A versão para macOS **compila no GitHub mas nunca foi aberta num Mac**. Tudo o que é específico de sistema foi escrito e testado só no Windows. Por verificar e corrigir:
+A versão para macOS já se compila e abre num Mac (Rust pelo `rustup` do Homebrew: `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`; pacote com `npm run tauri build -- --bundles app`). Já feito no Mac:
+
+- **Assinatura**: o pacote é assinado *ad hoc* (`bundle.macOS.signingIdentity: "-"`). Sem isso fica só com a assinatura do compilador (identificador `toth_preview` em vez do do pacote) e o macOS não associa a permissão «Gravação de ecrã» à app. Com assinatura *ad hoc* cada versão é «outra app» para o macOS: a permissão tem de ser reposta a cada atualização (o guia trata disso). Para a manter entre versões seria preciso assinar no GitHub com um certificado estável, como o Toth para Mac (por decidir pelo autor).
+- **Permissão** (`permission.rs`, como `Permissions.swift`): verifica-se ao abrir e antes de capturar; o guia tem «Autorizar…», «Repor a permissão» (`tccutil reset`) e «Reiniciar o Toth».
+- **Textos por sistema** (`src/platform.ts`, ligado ao `i18n.ts`): as frases escrevem-se como no Windows («Ctrl+C», «Explorador», «Reciclagem») e no Mac saem com ⌘, Finder e Lixo. Frase que só faça sentido num sistema: acrescentar o par a `MAC_PHRASES`.
+- **Dicas** (`src/tooltip.ts`): o texto continua em `title`, mas quem o mostra somos nós (as dicas do sistema não aparecem de forma fiável na janela da app no Mac). **O painel da direita não tem texto de ajuda à vista** (pedido do autor): uma nota `<p class="note-small">` no painel fica reduzida a um «i» e o texto aparece ao parar o rato.
+- **Ícone à escolha**: no Mac muda o do Dock (`applicationIconImage`) e o do pacote no Finder (`NSWorkspace.setIcon`), como `AppIcon.swift`. O Stage Manager só vai buscar o ícone quando a app abre: por isso, ao escolher um ícone, a app reinicia sozinha (`app_relaunch`), com a mesma captura e as Preferências abertas.
+
+Para ver a interface sem capturar o ecrã do autor: renderizar `dist/index.html` numa WKWebView fora do ecrã, com um `__TAURI_INTERNALS__` falso.
+
+O resto do que é específico de sistema foi escrito e testado só no Windows. Por verificar e corrigir:
 
 1. Arranque, janela principal, bandeja (barra de menus) e atalho global.
 2. Captura: `xcap` precisa da permissão «Gravação de ecrã»; ver se o pedido aparece e se as janelas de sobreposição cobrem cada monitor (incluindo Retina e vários ecrãs).
@@ -58,8 +68,6 @@ A versão para macOS **compila no GitHub mas nunca foi aberta num Mac**. Tudo o 
 5. Gravação de vídeo: só existe no Windows (`videocap::start` devolve um erro nos outros sistemas). Falta a versão macOS: um `ScreenRecordingSource` com o ScreenCaptureKit (imagem, áudio do sistema e microfone) e um escritor com o AVAssetWriter que implemente `toth_core::recording::RecordingSink`; o motor, a barra, o pacote e o leitor já servem. Referência: `VideoRecorder.swift` e `VideoCapture.swift` do Toth.
 6. Editor de vídeo: também só existe no Windows (no Mac os vídeos abrem no leitor simples, `src/player.ts`). A interface (`src/videoeditor.ts`, `src/videoannotate.ts`) e o núcleo (`timeline.rs`, `videoedit.rs`, `videofx.rs`) já servem os dois sistemas; falta a parte que lê e escreve vídeo: os equivalentes macOS de `mediaread.rs` (ler imagens e som de qualquer instante), `mp4.rs` (escrever MP4/M4A) e, por cima deles, `videoexport.rs` e os comandos de `src-tauri/src/videoedit.rs`, hoje atrás de `#[cfg(windows)]`. Com AVFoundation (AVAssetReader/AVAssetWriter) ou reaproveitando as mesmas contas em Rust.
 6. Captura com rolagem: a moldura é uma janela transparente e que ignora cliques (`macOSPrivateApi` está ligado para isso). Confirmar.
-7. Atalhos e textos: a interface mostra «Ctrl»; no Mac deve ser «⌘».
-8. Ícone da app à escolha (`appicon.rs`): no Mac deve mudar o ícone do Dock.
 9. Atualização: no Mac abre o `.dmg` descarregado. Desinstalação: apaga os dados; a app fica para arrastar para o Lixo.
 
 Código só de um sistema fica atrás de `#[cfg(windows)]` / `#[cfg(target_os = "macos")]`, com a mesma função pública nos dois.

@@ -39,8 +39,13 @@ fn icon_png(app: &AppHandle, id: &str) -> Vec<u8> {
     BUILT_IN.iter().find(|(known, _, _)| *known == id).unwrap_or(&BUILT_IN[0]).2.to_vec()
 }
 
-/// Põe o ícone escolhido nas janelas e na área de notificação.
+/// Põe o ícone escolhido nas janelas e na área de notificação (no Mac: no Dock e na barra de menus).
 pub fn apply(app: &AppHandle) {
+    apply_choice(app, false);
+}
+
+/// `chosen`: o utilizador acabou de escolher (no Mac, o ícone vai também para o pacote `.app` no disco).
+fn apply_choice(app: &AppHandle, chosen: bool) {
     let id = app.state::<AppState>().settings.lock().unwrap().app_icon.clone();
     let png = icon_png(app, &id);
     let Ok(icon) = tauri::image::Image::from_bytes(&png) else { return };
@@ -49,8 +54,68 @@ pub fn apply(app: &AppHandle) {
     }
     #[cfg(windows)]
     taskbar::apply(app, &png);
+    #[cfg(target_os = "macos")]
+    {
+        // ao abrir: se o pacote foi substituído (uma atualização) e perdeu o ícone escolhido, volta a pô-lo
+        let to_bundle = chosen || (id != "original" && !dock::bundle_has_icon());
+        dock::apply(app, png.clone(), id == "original", to_bundle && !app.state::<AppState>().startup.testing());
+    }
+    let _ = chosen;
     if let Some(tray) = app.tray_by_id("toth") {
         let _ = tray.set_icon(Some(icon));
+    }
+}
+
+/// No macOS as janelas não têm ícone: o que se vê é o da app, no Dock e no ⌘Tab. Como em `AppIcon.swift`, aplica-se
+/// de duas maneiras: à app a correr (`applicationIconImage`) e, quando o utilizador escolhe, ao pacote `.app` no disco,
+/// como ícone personalizado do Finder (é o que o Dock e o Finder mostram com a app fechada). Esse ícone fica *ao lado*
+/// do conteúdo assinado (ficheiro `Icon\r` + atributo do Finder): o executável e a sua assinatura não mudam.
+#[cfg(target_os = "macos")]
+mod dock {
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage, NSWorkspace, NSWorkspaceIconCreationOptions};
+    use objc2_foundation::{NSData, NSString, NSURL};
+    use tauri::AppHandle;
+
+    #[link(name = "CoreServices", kind = "framework")]
+    unsafe extern "C" {
+        /// Volta a registar a app no sistema: é o que faz o Dock e o Launchpad irem buscar o ícone novo.
+        fn LSRegisterURL(url: *const std::ffi::c_void, update: u8) -> i32;
+    }
+
+    /// O pacote já tem um ícone personalizado do Finder?
+    pub fn bundle_has_icon() -> bool {
+        bundle().is_some_and(|b| std::path::Path::new(&b).join("Icon\r").exists())
+    }
+
+    /// O pacote `.app` de onde a app corre (`None` num executável solto, como em desenvolvimento).
+    fn bundle() -> Option<String> {
+        let exe = std::env::current_exe().ok()?;
+        exe.ancestors().find(|p| p.extension().is_some_and(|x| x == "app")).map(|p| p.to_string_lossy().into_owned())
+    }
+
+    pub fn apply(app: &AppHandle, png: Vec<u8>, original: bool, to_bundle: bool) {
+        let _ = app.run_on_main_thread(move || {
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            let Some(image) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png)) else { return };
+            // SAFETY: na linha principal, com uma imagem válida.
+            unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+            if !to_bundle {
+                return;
+            }
+            if let Some(path) = bundle() {
+                let path = NSString::from_str(&path);
+                let workspace = NSWorkspace::sharedWorkspace();
+                // (o original volta a ser o ícone que vem dentro do pacote: tira-se o personalizado)
+                if workspace.setIcon_forFile_options(if original { None } else { Some(&image) }, &path, NSWorkspaceIconCreationOptions(0)) {
+                    workspace.noteFileSystemChanged_(&path);
+                    // (com a app fechada, o Dock mostra o ícone que o sistema tem registado para o pacote)
+                    let url = NSURL::fileURLWithPath(&path);
+                    // SAFETY: um NSURL é também um CFURL; fica vivo durante a chamada.
+                    unsafe { LSRegisterURL(objc2::rc::Retained::as_ptr(&url).cast(), 1) };
+                }
+            }
+        });
     }
 }
 
@@ -293,7 +358,7 @@ fn select(app: &AppHandle, id: &str) -> Result<(), String> {
         s.clone()
     };
     snapshot.save(&desk::settings_path(app)?)?;
-    apply(app);
+    apply_choice(app, true);
     Ok(())
 }
 

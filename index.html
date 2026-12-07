@@ -10,7 +10,7 @@
 
   <body>
     <header class="toolbar">
-      <button id="capture" class="primary" type="button" data-icon="capture" data-icon-label title="Capturar uma região do ecrã (Ctrl+Shift+4)">Capturar</button>
+      <button id="capture" class="primary" type="button" data-icon="capture" data-icon-label title="Capturar uma região do ecrã">Capturar</button>
       <button id="open" type="button" data-icon="open" title="Abrir uma captura (Ctrl+O)">Abrir</button>
       <button id="export" type="button" data-icon="export" title="Guardar a imagem final em PNG (Ctrl+E)" disabled>Exportar PNG</button>
       <span class="separator"></span>
@@ -81,12 +81,18 @@
             <input id="prop-fill" type="color" />
           </label>
 
-          <div id="rotation-row" class="row">
-            <span>Rotação</span>
-            <input id="prop-rotation" type="number" min="-180" max="180" step="1" title="Graus, no sentido dos ponteiros do relógio" />
-            <button id="rotate-left" type="button" data-icon="rotateLeft" title="Rodar 90° para a esquerda">↺</button>
-            <button id="rotate-right" type="button" data-icon="rotateRight" title="Rodar 90° para a direita">↻</button>
-            <button id="rotate-reset" type="button" title="Endireitar">0°</button>
+          <div id="rotation-row">
+            <label class="row">
+              <span>Rotação</span>
+              <input id="prop-rotation" type="number" min="-180" max="180" step="1" title="Graus, no sentido dos ponteiros do relógio" />
+              <span class="unit" data-no-l>°</span>
+            </label>
+            <div class="row tight">
+              <span></span>
+              <button id="rotate-left" type="button" data-icon="rotateLeft" title="Rodar 90° para a esquerda"></button>
+              <button id="rotate-right" type="button" data-icon="rotateRight" title="Rodar 90° para a direita"></button>
+              <button id="rotate-reset" type="button" data-icon="straighten" title="Endireitar"></button>
+            </div>
           </div>
 
           <div id="text-properties" data-for="text">
@@ -199,9 +205,13 @@
               <button type="button" data-scale="75">75%</button>
               <button type="button" data-scale="100">100%</button>
             </div>
-            <div class="row">
+            <label class="row">
               <span>Rotação</span>
-              <input id="image-rotation" type="number" min="-180" max="180" step="1" />
+              <input id="image-rotation" type="number" min="-180" max="180" step="1" title="Graus, no sentido dos ponteiros do relógio" />
+              <span class="unit" data-no-l>°</span>
+            </label>
+            <div class="row tight">
+              <span></span>
               <button id="image-left" type="button" data-icon="rotateLeft" title="Rodar 90° para a esquerda"></button>
               <button id="image-right" type="button" data-icon="rotateRight" title="Rodar 90° para a direita"></button>
             </div>
@@ -216,17 +226,23 @@
         <section id="arrange" hidden>
           <h2 id="arrange-title">Disposição</h2>
           <div class="row tight">
+            <span>Horizontal</span>
             <button id="align-left" type="button" data-icon="alignLeft" title="Alinhar à esquerda"></button>
             <button id="align-center" type="button" data-icon="alignCenter" title="Alinhar ao centro"></button>
             <button id="align-right" type="button" data-icon="alignRight" title="Alinhar à direita"></button>
+          </div>
+          <div class="row tight">
+            <span>Vertical</span>
             <button id="align-top" type="button" data-icon="alignTop" title="Alinhar ao topo"></button>
             <button id="align-middle" type="button" data-icon="alignMiddle" title="Alinhar ao meio"></button>
             <button id="align-bottom" type="button" data-icon="alignBottom" title="Alinhar à base"></button>
           </div>
           <div class="row tight">
+            <span>Distribuir</span>
             <button id="distribute-h" type="button" data-icon="distributeH" title="Distribuir na horizontal (3 ou mais)"></button>
             <button id="distribute-v" type="button" data-icon="distributeV" title="Distribuir na vertical (3 ou mais)"></button>
-            <span class="spacer"></span>
+          </div>
+          <div class="row tight">
             <button id="group" type="button" title="Juntar num grupo: clicar num membro seleciona todos (Ctrl+G)">Agrupar</button>
             <button id="ungroup" type="button" title="Separar o grupo (Ctrl+Shift+G)">Desagrupar</button>
           </div>

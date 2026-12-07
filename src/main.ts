@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { closeLibrary, filterItems, fold, initLibrary, libraryIsOpen, openLibrary, pendingText, recognizedTextOf, shownPaths, type LibraryItem } from "./library";
-import { applyShortcut, closePrefs, currentSettings, initPrefs, openPrefs, prefsAreOpen, selectedIcon } from "./prefs";
+import { applyShortcut, closePrefs, currentSettings, initPrefs, openPrefs, prefsAreOpen, selectedIcon, showCaptureShortcut } from "./prefs";
 import { checkCrashAtLaunch, checkUpdates } from "./extras";
 import { initPlayer, isVideoPath, openVideo } from "./player";
 import { initVideoEditor, openVideoEditor } from "./videoeditor";
@@ -50,6 +50,8 @@ import {
 import { effectsSettled, setEffectListener } from "./inpaint";
 import { initQuickStyles, purgeQuickStyles, quickStyles, refreshQuickStyles, saveQuickStyle } from "./quickstyles";
 import { showSheet } from "./sheet";
+import { initTooltips } from "./tooltip";
+import { isMac } from "./platform";
 import { blockAt, clickBlock, copyRecognized, editBlock, initOcr, leaveOcr, ocrBlocks, ocrBusy, ocrMarked, recognize } from "./ocrtool";
 import { boxCorners, boxRotationHandle, canvasSize, drawGroupBox, drawGuides, drawLasso, drawSelection, drawTextBlocks, render, rotationHandle, selectionBox, type RenderSource } from "./render";
 import { STAMP_EMOJI, STAMP_SYMBOLS, stampCell } from "./stamps";
@@ -2593,6 +2595,9 @@ function bindControls(): void {
   setEffectListener(() => window.requestAnimationFrame(redraw));
   void initStrip({ openPath, currentPath: () => source?.view.path ?? null, closeCapture, openLibrary: () => void openLibrary(), showMenu, showError });
   applyIcons();
+  // as notas dos painéis ficam num «i»: o texto aparece ao parar o rato por cima
+  for (const note of document.querySelectorAll("aside.panel .note-small")) note.classList.add("tip-note");
+  initTooltips();
 
   $("open").addEventListener("click", () => void pickAndOpen());
   $("prefs-button").addEventListener("click", () => void openPrefs());
@@ -2603,6 +2608,10 @@ function bindControls(): void {
       // a janela volta a carregar-se no idioma novo, com a mesma captura e as Preferências abertas
       sessionStorage.setItem(REOPEN_KEY, JSON.stringify({ path: source?.view.path ?? null }));
       location.reload();
+    },
+    iconChanged: () => {
+      // no Mac a app reinicia sozinha, com a mesma captura e as Preferências abertas
+      if (isMac) void invoke("app_relaunch", { open: source?.view.path ?? null, panel: "prefs" }).catch(showError);
     },
     folderChanged: (oldFolder, newFolder) => {
       // a captura aberta foi movida com as outras: volta a abrir-se no sítio novo
@@ -2728,6 +2737,7 @@ function bindCapture(): void {
   });
   void listen<string>("open-path", (e) => void openPath(e.payload));
   void listen<string>("capture-error", (e) => showError(e.payload));
+  void listen("screen-permission", () => void showPermissionGuide());
   void listen("show-library", () => {
     closePrefs();
     void openLibrary();
@@ -3049,6 +3059,30 @@ async function captureSelfTest(): Promise<void> {
   await invoke("finish_render", png);
 }
 
+/// macOS: o guia da permissão «Gravação de ecrã» (como no Toth para Mac). Aparece ao abrir a app e ao tentar capturar
+/// enquanto a permissão faltar.
+async function showPermissionGuide(): Promise<void> {
+  if (alertIsOpen()) return;
+  const fail = (err: unknown) => showError(String(err));
+  await showSheet({
+    title: L("O Toth precisa da permissão «Gravação de ecrã»"),
+    text: L(
+      "1. Carregue em «Autorizar…»: abrem-se as Definições do Sistema, em Privacidade e segurança › Gravação de ecrã e áudio do sistema.\n2. Ligue o «Toth Preview» na lista.\n3. Carregue em «Reiniciar o Toth»: a permissão só passa a valer quando a app volta a abrir (fechar a janela não chega, porque o Toth continua na barra de menus).\n\nSe o Toth já está ligado na lista e mesmo assim continua a pedir (acontece depois de instalar uma versão nova), carregue em «Repor a permissão» e autorize de novo.",
+    ),
+    buttons: [
+      { id: "grant", label: L("Autorizar…"), primary: true, stays: true },
+      { id: "reset", label: L("Repor a permissão"), stays: true },
+      { id: "relaunch", label: L("Reiniciar o Toth"), stays: true },
+      { id: "later", label: L("Mais tarde"), cancel: true },
+    ],
+    onStay: (id) => {
+      if (id === "grant") void invoke("screen_permission_request").catch(fail);
+      if (id === "reset") void invoke("screen_permission_reset").then(() => invoke("screen_permission_request")).catch(fail);
+      if (id === "relaunch") void invoke("app_relaunch").catch(fail);
+    },
+  });
+}
+
 /// Depois de mudar o idioma a janela recarrega-se: aqui fica o que reabrir.
 const REOPEN_KEY = "toth.reopen";
 
@@ -3105,6 +3139,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     await openPrefs();
     return;
   }
+  void invoke<{ shortcutShown: string }>("get_settings").then((v) => showCaptureShortcut(v.shortcutShown)).catch(() => undefined);
+  if (!(await invoke<boolean>("screen_permission").catch(() => true))) void showPermissionGuide();
   // como no Mac: um relatório de falha por ver aos 3 s, e a verificação diária de atualizações aos 4 s
   window.setTimeout(() => void checkCrashAtLaunch(), 3000);
   window.setTimeout(() => void checkUpdates(false), 4000);

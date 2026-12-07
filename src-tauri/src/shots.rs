@@ -42,6 +42,13 @@ pub struct CaptureRun {
     detectors: Vec<Option<FrameDetector>>,
 }
 
+/// Diagnóstico: com `TOTH_TRACE=1`, os passos da captura saem no stderr.
+pub fn trace(step: &str) {
+    if std::env::var_os("TOTH_TRACE").is_some() {
+        eprintln!("[captura] {step}");
+    }
+}
+
 fn escape_shortcut() -> Shortcut {
     Shortcut::new(None, Code::Escape)
 }
@@ -245,6 +252,14 @@ pub fn begin(app: AppHandle, mode: String, script: Option<String>) {
     if BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
+    // macOS: sem a permissão «Gravação de ecrã» a captura sairia vazia; mostra-se o guia em vez de tentar.
+    trace(&format!("início ({mode}); permissão: {}", crate::permission::granted()));
+    if !crate::permission::granted() && std::env::var_os("TOTH_SEM_PERMISSAO").is_none() {
+        BUSY.store(false, Ordering::SeqCst);
+        show_main(&app);
+        let _ = app.emit_to("main", "screen-permission", ());
+        return;
+    }
     std::thread::spawn(move || {
         if let Err(message) = run(&app, &mode, script) {
             close_selection(&app);
@@ -264,7 +279,9 @@ fn run(app: &AppHandle, mode: &str, script: Option<String>) -> Result<(), String
         }
         std::thread::sleep(Duration::from_millis(220));
     }
+    trace("a congelar os ecrãs");
     let frozen = capture::freeze()?;
+    trace(&format!("ecrãs: {:?}; janelas: {}", frozen.monitors.iter().map(|m| (m.x, m.y, m.width(), m.height(), m.scale)).collect::<Vec<_>>(), frozen.windows.len()));
     let cursor = app.cursor_position().unwrap_or(PhysicalPosition::new(0.0, 0.0));
     let focus = frozen.monitor_at(cursor.x, cursor.y);
 
@@ -273,10 +290,17 @@ fn run(app: &AppHandle, mode: &str, script: Option<String>) -> Result<(), String
         return finish(app, &image, false);
     }
 
-    let frames: Vec<(i32, i32, u32, u32)> = frozen.monitors.iter().map(|m| (m.x, m.y, m.width(), m.height())).collect();
+    let frames: Vec<(i32, i32, u32, u32, f64)> = frozen.monitors.iter().map(|m| (m.x, m.y, m.width(), m.height(), m.scale)).collect();
     *app.state::<AppState>().capture.lock().unwrap() = Some(CaptureRun { detectors: frozen.monitors.iter().map(|_| None).collect(), frozen, focus, restore_main, script });
-    for (i, (x, y, width, height)) in frames.into_iter().enumerate() {
-        let window = WebviewWindowBuilder::new(app, format!("{OVERLAY_PREFIX}{i}"), WebviewUrl::App("overlay.html".into()))
+    for (i, (x, y, width, height, scale)) in frames.into_iter().enumerate() {
+        let builder = WebviewWindowBuilder::new(app, format!("{OVERLAY_PREFIX}{i}"), WebviewUrl::App("overlay.html".into()));
+        // macOS: a janela nasce já no sítio e com o tamanho do ecrã. Mudar o tamanho de uma janela ainda invisível não
+        // chega à área da página (ficava com a altura inicial e o ecrã congelado aparecia espremido no topo). No Mac
+        // a posição dos ecrãs vem em pontos e a imagem em píxeis: o tamanho em pontos é o da imagem a dividir pela escala.
+        #[cfg(target_os = "macos")]
+        let builder = builder.position(x as f64, y as f64).inner_size(width as f64 / scale.max(0.1), height as f64 / scale.max(0.1));
+        let _ = scale;
+        let window = builder
             .title("Toth Preview")
             .decorations(false)
             .resizable(false)
@@ -286,8 +310,25 @@ fn run(app: &AppHandle, mode: &str, script: Option<String>) -> Result<(), String
             .visible(false)
             .build()
             .map_err(|e| format!("não foi possível abrir a seleção: {e}"))?;
-        let _ = window.set_position(PhysicalPosition::new(x, y));
-        let _ = window.set_size(PhysicalSize::new(width, height));
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = window.set_position(PhysicalPosition::new(x, y));
+            let _ = window.set_size(PhysicalSize::new(width, height));
+        }
+        // macOS: por cima da barra de menus e do Dock (senão ficavam à frente da imagem congelada e a receber cliques)
+        #[cfg(target_os = "macos")]
+        {
+            let target = window.clone();
+            let _ = window.run_on_main_thread(move || {
+                if let Ok(ptr) = target.ns_window() {
+                    // SAFETY: na linha principal; o ponteiro é a NSWindow desta janela, viva enquanto `target` existir.
+                    let ns: &objc2_app_kit::NSWindow = unsafe { &*ptr.cast() };
+                    // (o nível das proteções de ecrã: acima de tudo o que é do sistema)
+                    ns.setLevel(1000);
+                }
+            });
+        }
+        trace(&format!("janela de seleção {i} criada em ({x}, {y}) {width}×{height}"));
     }
     // Esc cancela mesmo que outra aplicação fique com o teclado.
     if !app.state::<AppState>().startup.testing() {
@@ -362,6 +403,7 @@ pub struct OverlayInfo {
 #[tauri::command]
 pub fn overlay_info(window: WebviewWindow, state: State<AppState>) -> Result<OverlayInfo, String> {
     let index = overlay_index(&window)?;
+    trace(&format!("overlay_info {index}"));
     let guard = state.capture.lock().unwrap();
     let run = guard.as_ref().ok_or("não há captura em curso")?;
     let m = run.frozen.monitors.get(index).ok_or("ecrã desconhecido")?;
@@ -391,11 +433,19 @@ pub fn overlay_image(window: WebviewWindow, state: State<AppState>) -> Result<Re
 pub fn overlay_ready(window: WebviewWindow, state: State<AppState>) -> Result<(), String> {
     let index = overlay_index(&window)?;
     let focus = state.capture.lock().unwrap().as_ref().is_some_and(|r| r.focus == index);
+    trace(&format!("overlay_ready {index}"));
     window.show().map_err(|e| e.to_string())?;
     if focus {
         let _ = window.set_focus();
     }
+    trace(&format!("janela {index} à vista: posição {:?}, tamanho {:?}, interior {:?}", window.outer_position().ok(), window.outer_size().ok(), window.inner_size().ok()));
     Ok(())
+}
+
+/// Diagnóstico (`TOTH_TRACE=1`): o que a janela de seleção mede do seu lado.
+#[tauri::command]
+pub fn overlay_trace(message: String) {
+    trace(&message);
 }
 
 /// Começou uma seleção neste ecrã: os outros largam a sua (só há uma de cada vez).

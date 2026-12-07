@@ -49,6 +49,8 @@ export interface PrefsHost {
   folderChanged(oldFolder: string, newFolder: string): void;
   /// O idioma mudou: a janela volta a carregar-se para o mostrar (e reabre as Preferências).
   languageChanged(): void;
+  /// O ícone da app mudou. No Mac a app reinicia (o Stage Manager só vai buscar o ícone quando a app abre).
+  iconChanged(): void;
 }
 
 const DEFAULT_COMBO: KeyCombo = { ctrl: true, alt: false, shift: true, meta: false, code: "Digit4", label: "4" };
@@ -87,8 +89,14 @@ export function keyLabel(e: { code: string; key: string }): string {
   return e.key.length === 1 ? e.key.toUpperCase() : "";
 }
 
+/// A dica do botão «Capturar» diz o atalho em vigor (o mesmo nos dois sistemas: Ctrl+Shift+4, no Mac ⌃⇧4).
+export function showCaptureShortcut(shown: string): void {
+  $("capture").title = L("Capturar uma região do ecrã (%@)", shown);
+}
+
 function show(message: string | null = null): void {
   if (!settings) return;
+  showCaptureShortcut(settings.shortcutShown);
   const button = $<HTMLButtonElement>("prefs-shortcut");
   button.textContent = recording ? L("Carregue na nova combinação…") : settings.shortcutShown;
   button.classList.toggle("recording", recording);
@@ -129,8 +137,10 @@ async function showIcons(): Promise<void> {
     name.textContent = L(choice.label);
     tile.append(img, name);
     tile.addEventListener("click", async () => {
-      await invoke("select_app_icon", { id: choice.id }).catch((err) => host.showError(String(err)));
+      if (choice.id === icons.selected) return;
+      const done = await invoke("select_app_icon", { id: choice.id }).then(() => true, (err) => (host.showError(String(err)), false));
       await showIcons();
+      if (done) host.iconChanged();
     });
     row.append(tile);
     void invoke<ArrayBuffer | number[]>("app_icon_image", { id: choice.id }).then((raw) => {
@@ -143,8 +153,9 @@ async function showIcons(): Promise<void> {
 async function chooseIcon(): Promise<void> {
   const picked = await open({ multiple: false, title: L("Escolha a imagem a usar como ícone do Toth"), filters: [{ name: L("Imagens"), extensions: ["png", "jpg", "jpeg", "bmp", "gif", "webp"] }] });
   if (typeof picked !== "string") return;
-  await invoke("import_app_icon", { path: picked }).catch((err) => host.showError(String(err)));
+  const done = await invoke("import_app_icon", { path: picked }).then(() => true, (err) => (host.showError(String(err)), false));
   await showIcons();
+  if (done) host.iconChanged();
 }
 
 /// O ícone escolhido (para o autoteste).
