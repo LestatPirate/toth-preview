@@ -1596,3 +1596,337 @@ button:disabled {
 .panel section > h2 {
   padding-right: 20px;
 }
+
+/* ---- O vídeo aberto: a imagem e, por baixo, uma só linha com tudo (reproduzir, tempo, cortar, guardar).
+   A linha é sempre escura, como a zona do vídeo, seja qual for o tema da app. */
+
+#vb-video {
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+#vb-stage {
+  cursor: pointer;
+}
+
+.vb-line {
+  --vb-fg: #ececf1;
+  --vb-dim: #9a9aa6;
+  --vb-rail: #3a3a42;
+  --vb-accent: #4f8cff;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 16px;
+  color: var(--vb-fg);
+  background: linear-gradient(#232327, #19191c);
+  border-top: 1px solid #000;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.vb-group {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.vb-line button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 30px;
+  padding: 0;
+  color: var(--vb-fg);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  transition: background-color 0.12s ease, transform 0.12s ease, opacity 0.12s ease;
+}
+
+.vb-line button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.vb-line button:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.vb-line button:disabled {
+  opacity: 0.28;
+}
+
+.vb-line button .icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* reproduzir: o botão principal, redondo e claro */
+.vb-line button.vb-play {
+  width: 38px;
+  height: 38px;
+  margin: -4px 3px;
+  color: #111114;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.vb-line button.vb-play:hover:not(:disabled) {
+  background: #fff;
+  transform: scale(1.07);
+}
+
+.vb-line button.vb-play .icon {
+  width: 17px;
+  height: 17px;
+  fill: currentColor;
+}
+
+.vb-line button.vb-text {
+  width: auto;
+  min-width: 40px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.vb-clock {
+  flex: none;
+  min-width: 46px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#vb-time {
+  text-align: right;
+  font-weight: 600;
+}
+
+#vb-duration {
+  color: var(--vb-dim);
+}
+
+/* a barra do tempo: as alças ficam por fora das pontas, por isso a calha tem margem dos dois lados */
+.vb-track {
+  flex: 1;
+  min-width: 160px;
+  height: 34px;
+  padding: 0 14px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.vb-rail {
+  position: relative;
+  height: 100%;
+}
+
+.vb-rail::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 14px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--vb-rail);
+  transition: top 0.12s ease, height 0.12s ease;
+}
+
+/* (ao aproximar o rato a calha engrossa um pouco, como nos leitores de vídeo) */
+.vb-track:hover .vb-rail::before,
+.vb-track:hover #vb-played {
+  top: 13px;
+  height: 8px;
+}
+
+#vb-played {
+  position: absolute;
+  left: 0;
+  top: 14px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--vb-fg);
+  opacity: 0.75;
+  pointer-events: none;
+  transition: top 0.12s ease, height 0.12s ease;
+}
+
+/* o trecho marcado: uma faixa mais alta, entre as duas alças */
+#vb-range {
+  position: absolute;
+  top: 7px;
+  height: 20px;
+  background: rgba(79, 140, 255, 0.3);
+  border-top: 2px solid var(--vb-accent);
+  border-bottom: 2px solid var(--vb-accent);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.vb-mark {
+  position: absolute;
+  top: 9px;
+  width: 4px;
+  height: 16px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: #facc15;
+  box-shadow: 0 0 6px rgba(250, 204, 21, 0.6);
+  pointer-events: none;
+}
+
+#vb-ghost {
+  position: absolute;
+  top: 8px;
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.45);
+  pointer-events: none;
+}
+
+/* o cursor: um traço com uma pega redonda em cima */
+#vb-head {
+  position: absolute;
+  top: 5px;
+  width: 2px;
+  height: 24px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+#vb-head::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  transition: transform 0.12s ease;
+}
+
+.vb-track:hover #vb-head::before,
+.vb-track.dragging #vb-head::before {
+  transform: scale(1.2);
+}
+
+.vb-handle {
+  position: absolute;
+  top: 5px;
+  width: 12px;
+  height: 24px;
+  cursor: ew-resize;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+/* (a risca ao meio da alça, para se perceber que se arrasta) */
+.vb-handle::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 7px;
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.vb-handle:hover {
+  filter: brightness(1.15);
+  transform: scaleY(1.12);
+}
+
+#vb-start {
+  margin-left: -12px;
+  border-radius: 6px 0 0 6px;
+  background: #22c55e;
+}
+
+#vb-end {
+  border-radius: 0 6px 6px 0;
+  background: #ef4444;
+}
+
+#vb-bubble {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  transform: translateX(-50%);
+  padding: 3px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #fff;
+  background: rgba(20, 20, 24, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+#vb-volume {
+  flex: none;
+  width: 64px;
+  height: 4px;
+  margin: 0 8px 0 2px;
+  accent-color: #fff;
+}
+
+.vb-menu-box {
+  position: relative;
+  flex: none;
+}
+
+/* (a linha está no fundo da janela: o menu abre para cima) */
+.vb-menu {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px;
+  background: #26262b;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+}
+
+.vb-menu[hidden] {
+  display: none;
+}
+
+.vb-line .vb-menu button {
+  width: 64px;
+  height: 28px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vb-line .vb-menu button[aria-pressed="true"] {
+  color: #111114;
+  background: #fff;
+  font-weight: 700;
+}

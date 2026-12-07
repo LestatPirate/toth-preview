@@ -76,6 +76,12 @@ const ICONS = {
   speaker: '<path d="M4 9.5v5h3.5L12 18.500V5.500L7.500 9.500zM15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/>',
   speakerOff: '<path d="M4 9.5v5h3.5L12 18.500V5.500L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3M9 21h6"/>',
+  // a barra do vídeo
+  frameBack: '<path d="M6 5v14M19 6 9.500 12 19 18z"/>',
+  frameForward: '<path d="M18 5v14M5 6l9.500 6L5 18z"/>',
+  frameImage: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.500" cy="10" r="1.500"/><path d="m4 17 5-4.500 3.500 3 3-2.500L21 17"/>',
+  gif: '<rect x="2.500" y="6" width="19" height="12" rx="2"/><path d="M9.500 10.300A2 2 0 1 0 9.700 13.500V12.200H8.300M12.500 9.500v5M15.500 14.500v-5h2.700M15.500 12.200h2"/>',
+  clip: '<rect x="3" y="6" width="12.500" height="12" rx="2"/><path d="m15.500 10.500 5.500-3v9l-5.500-3zM9.250 9.500v5M6.750 12h5"/>',
   micOff: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3M9 21h6M4 4l16 16"/>',
 } as const;
 

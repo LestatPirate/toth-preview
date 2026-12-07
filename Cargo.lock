@@ -4650,6 +4650,7 @@ name = "toth-preview"
 version = "0.3.0"
 dependencies = [
  "arboard",
+ "cc",
  "chrono",
  "image",
  "objc2",

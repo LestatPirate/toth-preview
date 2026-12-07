@@ -84,8 +84,10 @@ pub fn app_relaunch(open: Option<String>, panel: Option<String>, app: AppHandle)
                 extra.extend([flag.to_string(), value]);
             }
         }
-        // (a nova só abre depois de esta fechar: há uma só instância; espera-se por isso, 10 s no máximo)
-        let script = "i=0; while /bin/kill -0 \"$1\" 2>/dev/null && [ $i -lt 50 ]; do /bin/sleep 0.2; i=$((i+1)); done; b=\"$0\"; shift; if [ $# -gt 0 ]; then /usr/bin/open -n \"$b\" --args \"$@\"; else /usr/bin/open -n \"$b\"; fi";
+        // Espera-se que esta instância feche (10 s no máximo) e só então se abre a app, da forma normal: aberta
+        // como «instância nova» (`open -n`), a Dock mostrava-a num segundo ícone em vez de usar o que está fixado.
+        // Se o sistema ainda a der como aberta nesse instante, o pedido não abre nada: tenta-se outra vez.
+        let script = "i=0; while /bin/kill -0 \"$1\" 2>/dev/null && [ $i -lt 50 ]; do /bin/sleep 0.2; i=$((i+1)); done; b=\"$0\"; shift; for n in 1 2 3 4 5; do /bin/sleep 0.4; if [ $# -gt 0 ]; then /usr/bin/open \"$b\" --args \"$@\"; else /usr/bin/open \"$b\"; fi; /bin/sleep 1.5; /usr/bin/pgrep -f \"$b/Contents/MacOS/\" >/dev/null && break; done";
         let _ = std::process::Command::new("/bin/sh").args(["-c", script]).arg(bundle).arg(std::process::id().to_string()).args(extra).spawn();
         app.exit(0);
         return;

@@ -37,7 +37,8 @@
       "icons/icon.ico"
     ],
     "macOS": {
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "minimumSystemVersion": "13.0"
     },
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" }

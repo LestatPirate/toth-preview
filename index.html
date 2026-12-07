@@ -541,6 +541,63 @@
       </div>
     </div>
 
+    <div id="vbar" class="veditor" hidden>
+      <div id="vb-stage" class="ve-stage">
+        <video id="vb-video" playsinline></video>
+      </div>
+      <div class="vb-line">
+        <div class="vb-group">
+          <button id="vb-prev" type="button" data-icon="frameBack" title="Imagem anterior (←)">Imagem anterior</button>
+          <button id="vb-play" class="vb-play" type="button" title="Reproduzir (Espaço)"></button>
+          <button id="vb-next" type="button" data-icon="frameForward" title="Imagem seguinte (→)">Imagem seguinte</button>
+        </div>
+        <span id="vb-time" class="vb-clock" data-no-l></span>
+        <div id="vb-track" class="vb-track">
+          <div id="vb-rail" class="vb-rail">
+            <div id="vb-played"></div>
+            <div id="vb-range" hidden></div>
+            <div id="vb-marks"></div>
+            <div id="vb-ghost" hidden></div>
+            <div id="vb-head"></div>
+            <div id="vb-start" class="vb-handle" title="Início do trecho: arraste para marcar (I)"></div>
+            <div id="vb-end" class="vb-handle" title="Fim do trecho: arraste para marcar (O)"></div>
+            <span id="vb-bubble" data-no-l hidden></span>
+          </div>
+        </div>
+        <span id="vb-duration" class="vb-clock" data-no-l></span>
+        <div class="vb-group">
+          <button id="vb-cut" type="button" data-icon="cutJoin" title="Cortar o trecho marcado (Delete)">Cortar</button>
+          <button id="vb-undo" type="button" data-icon="undo" title="Desfazer (Ctrl+Z)">Desfazer</button>
+          <button id="vb-redo" type="button" data-icon="redo" title="Refazer (Ctrl+Y)">Refazer</button>
+        </div>
+        <div class="vb-group">
+          <div class="vb-menu-box">
+            <button id="vb-speed" class="vb-text" type="button" data-no-l title="Velocidade de reprodução (só para rever: não muda o vídeo)">1×</button>
+            <div id="vb-speed-menu" class="vb-menu" hidden></div>
+          </div>
+          <button id="vb-mute" type="button" title="Som"></button>
+          <input id="vb-volume" type="range" min="0" max="1" step="0.05" value="1" title="Volume" />
+        </div>
+        <div class="vb-group">
+          <button id="vb-frame" type="button" data-icon="frameImage" title="Guardar a imagem atual como captura">Guardar imagem</button>
+          <button id="vb-gif" type="button" data-icon="gif" title="Guardar como GIF animado (o trecho marcado, ou o vídeo todo)…">GIF</button>
+          <button id="vb-clip" type="button" data-icon="clip" title="Guardar como vídeo novo na biblioteca (o trecho marcado, ou o vídeo todo já com os cortes)">Guardar vídeo</button>
+          <button id="vb-file" type="button" data-icon="export" title="Exportar em MP4 para uma pasta à escolha (o trecho marcado, ou o vídeo todo já com os cortes)…">Exportar MP4</button>
+        </div>
+        <div class="vb-group">
+          <button id="vb-reveal" type="button" data-icon="open" title="Mostrar no Explorador">Mostrar no Explorador</button>
+          <button id="vb-close" type="button" data-icon="close" title="Fechar (Esc)">Fechar</button>
+        </div>
+      </div>
+      <div id="vb-progress" class="ve-progress" hidden>
+        <div class="ve-progress-box">
+          <p id="vb-progress-label" data-no-l></p>
+          <progress id="vb-progress-bar" max="1" value="0"></progress>
+          <button id="vb-progress-cancel" type="button">Cancelar</button>
+        </div>
+      </div>
+    </div>
+
     <div id="annotate-bar" class="annotate-bar" hidden>
       <span>A anotar o vídeo em</span>
       <b id="annotate-time" data-no-l></b>

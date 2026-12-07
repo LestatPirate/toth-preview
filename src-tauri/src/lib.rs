@@ -9,6 +9,8 @@ mod desk;
 mod fx;
 mod lang;
 mod library;
+// A gravação e a edição de vídeo: cada sistema tem a sua camada (som, leitura, escrita e ecrã), com a mesma
+// interface; o gravador, a exportação e o editor são os mesmos.
 #[cfg(windows)]
 mod audiorec;
 #[cfg(windows)]
@@ -16,10 +18,25 @@ mod mediaread;
 #[cfg(windows)]
 mod mp4;
 #[cfg(windows)]
-mod recorder;
-#[cfg(windows)]
 mod screenrec;
-#[cfg(windows)]
+#[cfg(target_os = "macos")]
+#[path = "mac/audiorec.rs"]
+mod audiorec;
+#[cfg(target_os = "macos")]
+#[path = "mac/ffi.rs"]
+mod ffi;
+#[cfg(target_os = "macos")]
+#[path = "mac/mediaread.rs"]
+mod mediaread;
+#[cfg(target_os = "macos")]
+#[path = "mac/mp4.rs"]
+mod mp4;
+#[cfg(target_os = "macos")]
+#[path = "mac/screenrec.rs"]
+mod screenrec;
+#[cfg(video)]
+mod recorder;
+#[cfg(video)]
 mod videoexport;
 mod ocr;
 mod permission;
@@ -69,6 +86,9 @@ struct StartupArgs {
     library: Option<String>,
     /// `--lang <pt|en>`: força o idioma da app nesta execução.
     lang: Option<String>,
+    /// Teste: `--ocr-edit-selftest <captura> <saida.png>` torna editáveis todas as linhas de texto da captura (usar
+    /// uma cópia) e grava o resultado em PNG, para se ver como fica a substituição do texto.
+    ocr_edit: bool,
     /// `--panel <library|prefs>`: abre a app já com esse painel à vista.
     panel: Option<String>,
 }
@@ -88,8 +108,9 @@ impl StartupArgs {
                     out.open = Some(args[i + 1].clone());
                     i += 1;
                 }
-                "--render" | "--edit-selftest" if i + 2 < args.len() => {
-                    out.selftest = args[i] == "--edit-selftest";
+                "--render" | "--edit-selftest" | "--ocr-edit-selftest" if i + 2 < args.len() => {
+                    out.selftest = args[i] != "--render";
+                    out.ocr_edit = args[i] == "--ocr-edit-selftest";
                     out.open = Some(args[i + 1].clone());
                     out.render_out = Some(args[i + 2].clone());
                     i += 2;
@@ -466,9 +487,20 @@ pub fn run() {
         }
         return;
     }
+    // Diagnóstico: `--make-capture <imagem> <pasta>` cria uma captura a partir de uma imagem e diz onde ficou.
+    if args.len() == 3 && args[0] == "--make-capture" {
+        match image::open(&args[1]).map_err(|e| e.to_string()).and_then(|i| capture::save_new(std::path::Path::new(&args[2]), &i.to_rgba8(), false)) {
+            Ok(path) => println!("{}", path.display()),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     // Diagnóstico: `--record-test <saída.mp4> <segundos> [mic]` grava um canto do ecrã principal (com o áudio do
     // sistema e, com `mic`, o microfone), diz o que ficou no ficheiro e sai.
-    #[cfg(windows)]
+    #[cfg(video)]
     if args.len() >= 3 && args[0] == "--record-test" {
         let seconds: f64 = args[2].parse().unwrap_or(3.0);
         let target = screenrec::Target::Region { screen_x: 0, screen_y: 0, x: 100, y: 100, width: 801, height: 601 };
@@ -496,7 +528,7 @@ pub fn run() {
     }
     // Diagnóstico: `--sample-video <saída.mp4> <segundos>` cria um vídeo sintético (uma barra a andar sobre um fundo
     // de cor, um tom no sistema e outro no microfone), para testar o editor sem gravar o ecrã de ninguém.
-    #[cfg(windows)]
+    #[cfg(video)]
     if args.len() == 3 && args[0] == "--sample-video" {
         use toth_core::audio::{AudioSource, video_bitrate};
         let seconds: f64 = args[2].parse().unwrap_or(8.0);
@@ -620,6 +652,7 @@ pub fn run() {
             videoedit::video_edit_layer,
             videoedit::video_annotation_remove,
             videoedit::video_edit_export,
+            videoedit::video_edit_frame,
             videoedit::video_edit_export_cancel,
             videoedit::video_edit_close,
             textcap::text_capture_info,

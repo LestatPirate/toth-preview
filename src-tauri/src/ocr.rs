@@ -1,8 +1,9 @@
 // Copyright © 2026 Alex Felizardo.
 // Licença MIT: ver LICENSE. MIT License: see LICENSE.
 
-//! Reconhecimento de texto (OCR), local e sem rede. No Windows usa o motor do próprio sistema (`Windows.Media.Ocr`),
-//! com os idiomas instalados no perfil do utilizador.
+//! Reconhecimento de texto (OCR), local e sem rede, com o motor do próprio sistema: no Windows o
+//! `Windows.Media.Ocr`, com os idiomas instalados no perfil do utilizador; no macOS o Vision (`macos/tothocr.m`), em
+//! português e inglês, como no Toth para Mac.
 
 use image::RgbaImage;
 
@@ -50,9 +51,9 @@ pub fn tiles(height: u32, tile: u32, overlap: u32) -> Vec<(u32, u32)> {
     }
 }
 
-/// Este sistema tem reconhecimento de texto? (Por agora só o Windows; no macOS ainda não foi feito.)
+/// Este sistema tem reconhecimento de texto?
 pub fn supported() -> bool {
-    cfg!(windows)
+    cfg!(any(windows, target_os = "macos"))
 }
 
 /// Reconhece as linhas de texto da imagem. As imagens altas (capturas com rolagem) vão às faixas.
@@ -125,7 +126,59 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod platform {
+    use super::TextLine;
+    use image::RgbaImage;
+    use std::ffi::{CStr, c_char};
+
+    #[repr(C)]
+    struct RawLine {
+        text: *mut c_char,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    }
+
+    unsafe extern "C" {
+        fn tm_ocr(rgba: *const u8, width: i32, height: i32, lines: *mut *mut RawLine, err: *mut *mut c_char) -> i32;
+        fn tm_ocr_free(lines: *mut RawLine, count: i32);
+        fn tm_free(pointer: *mut std::ffi::c_void);
+    }
+
+    pub fn recognize(image: &RgbaImage) -> Result<Vec<TextLine>, String> {
+        let (mut lines, mut err) = (std::ptr::null_mut::<RawLine>(), std::ptr::null_mut::<c_char>());
+        // SAFETY: a imagem tem largura × altura × 4 bytes e vive durante a chamada; os destinos também.
+        let count = unsafe { tm_ocr(image.as_raw().as_ptr(), image.width() as i32, image.height() as i32, &mut lines, &mut err) };
+        if count < 0 {
+            let detail = if err.is_null() {
+                "erro desconhecido".to_string()
+            } else {
+                // SAFETY: um texto terminado em zero que é nosso para libertar.
+                let text = unsafe { CStr::from_ptr(err) }.to_string_lossy().into_owned();
+                unsafe { tm_free(err.cast()) };
+                text
+            };
+            return Err(format!("o reconhecimento de texto falhou: {detail}"));
+        }
+        let mut out = Vec::with_capacity(count as usize);
+        if !lines.is_null() {
+            // SAFETY: a camada nativa entregou `count` linhas, cada uma com um texto terminado em zero.
+            for raw in unsafe { std::slice::from_raw_parts(lines, count as usize) } {
+                let text = unsafe { CStr::from_ptr(raw.text) }.to_string_lossy().into_owned();
+                if !text.trim().is_empty() && raw.width > 0.0 && raw.height > 0.0 {
+                    out.push(TextLine { text, x: raw.x, y: raw.y, width: raw.width, height: raw.height });
+                }
+            }
+            // SAFETY: as linhas não voltam a ser usadas.
+            unsafe { tm_ocr_free(lines, count) };
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
     use super::TextLine;
     use image::RgbaImage;

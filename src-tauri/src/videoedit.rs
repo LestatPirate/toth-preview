@@ -17,7 +17,7 @@ use toth_core::videoedit::{VideoEdit, VideoOp};
 /// O ficheiro da edição, dentro do pacote do vídeo.
 const EDIT_FILE: &str = "edicao.json";
 /// O que a interface recebe quando este sistema ainda não edita vídeo (abre então o leitor simples).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(video, allow(dead_code))]
 pub const NO_EDITOR: &str = "sem-editor";
 
 pub struct EditSession {
@@ -33,7 +33,7 @@ pub struct EditSession {
     /// As ondas e os sons já preparados (por linha e média), para não os refazer a cada pedido.
     waves: Vec<LaneWave>,
     /// A narração que se está a gravar.
-    #[cfg(windows)]
+    #[cfg(video)]
     narration: Option<imp::Narration>,
     /// O desenho de cada anotação, pintado pela interface (para o ficheiro guardado).
     layers: std::collections::HashMap<toth_core::Uuid, toth_core::videofx::Layer>,
@@ -71,7 +71,7 @@ pub struct LaneWave {
 }
 
 /// O nome de uma linha como vai nos nomes dos ficheiros (o mesmo do `edicao.json`).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(video), allow(dead_code))]
 fn track_name(track: EditTrack) -> String {
     serde_json::to_string(&track).unwrap_or_default().trim_matches('"').to_string()
 }
@@ -163,9 +163,9 @@ impl EditSession {
             clipboard: self.edit.clipboard_length(),
             edited: t.is_edited(),
             media_files: self.media_files().into_iter().map(|(id, file)| (id.to_string(), file.to_string_lossy().into_owned())).collect(),
-            #[cfg(windows)]
+            #[cfg(video)]
             narrating: self.narration.is_some(),
-            #[cfg(not(windows))]
+            #[cfg(not(video))]
             narrating: false,
             output_width: self.edit.output().0.map(|o| o.0),
             output_height: self.edit.output().0.map(|o| o.1),
@@ -232,7 +232,7 @@ fn close_session(session: EditSession) {
     let _ = std::fs::remove_dir_all(&session.cache);
 }
 
-#[cfg(windows)]
+#[cfg(video)]
 mod imp {
     use super::*;
     use crate::mediaread::{AudioReader, SAMPLE_RATE, VideoReader, audio_track_count};
@@ -656,7 +656,27 @@ mod imp {
         }
     }
 
-    pub fn export(format: &str, destination: Option<String>, app: &AppHandle) -> Result<String, String> {
+    /// A imagem do instante `at` guardada como captura nova na biblioteca (para anotar e partilhar como imagem).
+    pub fn frame_capture(at: f64, app: &AppHandle) -> Result<String, String> {
+        let state = app.state::<AppState>();
+        let (media, timeline, enabled, files, output, rotation) = {
+            let guard = state.video_edit.lock().unwrap();
+            let s = guard.as_ref().ok_or("não há vídeo em edição")?;
+            let files: std::collections::HashMap<i64, PathBuf> = s.media_files().into_iter().collect();
+            (s.media.clone(), s.edit.timeline().clone(), s.edit.enabled().to_vec(), files, s.edit.output().0, s.edit.output().1)
+        };
+        let file_of = |id: i64| files.get(&id).cloned();
+        let (none_layers, none_veils) = (Default::default(), Default::default());
+        let plan = videoexport::Plan { source: &media, timeline: &timeline, enabled: &enabled, media: &file_of, volume: &|_| 1.0, fade: &|_| 0.0, output, rotation, overlays: &[], layers: &none_layers, veils: &none_veils };
+        let last = (timeline.duration() - toth_core::videoedit::FRAME / 2.0).max(0.0);
+        let (rgba, width, height) = videoexport::canvas_frame(&plan, at.clamp(0.0, last))?;
+        let image = image::RgbaImage::from_raw(width, height, rgba).ok_or("não foi possível preparar a imagem do vídeo")?;
+        let made = crate::capture::save_new(&shots::library_folder(app)?, &image, false)?;
+        Ok(made.to_string_lossy().into_owned())
+    }
+
+    /// `range`: só esse trecho da linha de tempo (o que está marcado na barra); `None`: o vídeo todo.
+    pub fn export(format: &str, destination: Option<String>, range: Option<(f64, f64)>, app: &AppHandle) -> Result<String, String> {
         let state = app.state::<AppState>();
         let (media, package, timeline, enabled, cancel, files, volumes, fades, draw) = {
             let guard = state.video_edit.lock().unwrap();
@@ -668,6 +688,23 @@ mod imp {
             let fades: Vec<(EditTrack, f64)> = tracks.iter().map(|t| (*t, s.edit.fade(*t))).collect();
             (s.media.clone(), s.package.clone(), s.edit.timeline().clone(), s.edit.enabled().to_vec(), s.cancel.clone(), files, volumes, fades, drawing(s))
         };
+        let mut timeline = timeline;
+        let mut draw = draw;
+        if let Some((start, end)) = range {
+            // fica só o trecho: tira-se o que vem depois e o que vem antes (e as anotações acompanham)
+            let (start, end) = (start.max(0.0), end.min(timeline.duration()));
+            if end - start < toth_core::videoedit::FRAME {
+                return Err("O trecho marcado é curto demais.".into());
+            }
+            let tracks = timeline.tracks();
+            timeline.remove(toth_core::timeline::TimeSpan::new(end, timeline.duration().max(end)), &tracks, true);
+            timeline.remove(toth_core::timeline::TimeSpan::new(0.0, start), &tracks, true);
+            draw.overlays.retain(|o| o.end > start && o.start < end);
+            for o in draw.overlays.iter_mut() {
+                o.start = (o.start - start).max(0.0);
+                o.end = (o.end - start).min(end - start);
+            }
+        }
         let lookup = |list: &[(EditTrack, f64)], track: EditTrack, default: f64| list.iter().find(|v| v.0 == track).map(|v| v.1).unwrap_or(default);
         let (file_of, volume_of, fade_of) = (|id: i64| files.get(&id).cloned(), |t: EditTrack| lookup(&volumes, t, 1.0), |t: EditTrack| lookup(&fades, t, 0.0));
         let plan = videoexport::Plan { source: &media, timeline: &timeline, enabled: &enabled, media: &file_of, volume: &volume_of, fade: &fade_of, output: draw.output, rotation: draw.rotation, overlays: &draw.overlays, layers: &draw.layers, veils: &draw.veils };
@@ -697,6 +734,18 @@ mod imp {
                 }
                 Ok(made.to_string_lossy().into_owned())
             }
+            "file" => {
+                // «Exportar»: um MP4 onde o utilizador escolheu. Sem nada editado nem marcado é o próprio vídeo,
+                // copiado tal e qual (não se volta a codificar).
+                let destination = destination.ok_or("falta escolher onde guardar")?;
+                let untouched = range.is_none() && !timeline.is_edited() && draw.output.is_none() && draw.rotation == 0.0 && draw.overlays.is_empty() && timeline.tracks().iter().all(|t| enabled.contains(t) && (volume_of(*t) - 1.0).abs() < 1e-9 && fade_of(*t) <= 0.0);
+                if untouched {
+                    std::fs::copy(&media, &destination).map_err(|e| format!("Não foi possível exportar o vídeo: {e}"))?;
+                } else {
+                    videoexport::export(&plan, Format::Mp4, Path::new(&destination), &progress, &cancel)?;
+                }
+                Ok(destination)
+            }
             "gif" | "audio" => {
                 let destination = destination.ok_or("falta escolher onde guardar")?;
                 let kind = if format == "gif" { Format::Gif } else { Format::Audio };
@@ -715,9 +764,9 @@ mod imp {
 /// Abre um vídeo da biblioteca no editor.
 #[tauri::command(async)]
 pub fn video_edit_open(path: String, app: AppHandle) -> Result<EditorView, String> {
-    #[cfg(windows)]
+    #[cfg(video)]
     return imp::open(&path, &app);
-    #[cfg(not(windows))]
+    #[cfg(not(video))]
     {
         let _ = (path, app);
         Err(NO_EDITOR.into())
@@ -746,9 +795,9 @@ pub fn video_edit_snap(start: f64, end: f64, tracks: Vec<EditTrack>, at: f64, st
 /// O som de cada linha de áudio (para tocar na pré-visualização) e a sua onda. Demora um pouco em vídeos longos.
 #[tauri::command(async)]
 pub fn video_edit_waves(app: AppHandle) -> Result<Vec<LaneWave>, String> {
-    #[cfg(windows)]
+    #[cfg(video)]
     return imp::waves(&app);
-    #[cfg(not(windows))]
+    #[cfg(not(video))]
     {
         let _ = app;
         Err(NO_EDITOR.into())
@@ -758,9 +807,9 @@ pub fn video_edit_waves(app: AppHandle) -> Result<Vec<LaneWave>, String> {
 /// «Inverter» o trecho marcado (cria ficheiros novos dentro do pacote com esse bocado ao contrário).
 #[tauri::command(async)]
 pub fn video_edit_reverse(start: f64, end: f64, tracks: Vec<EditTrack>, app: AppHandle) -> Result<EditorView, String> {
-    #[cfg(windows)]
+    #[cfg(video)]
     return imp::reverse(start, end, &tracks, &app);
-    #[cfg(not(windows))]
+    #[cfg(not(video))]
     {
         let _ = (start, end, tracks, app);
         Err(NO_EDITOR.into())
@@ -770,9 +819,9 @@ pub fn video_edit_reverse(start: f64, end: f64, tracks: Vec<EditTrack>, app: App
 /// «Importar música»: põe um ficheiro de áudio na linha «Música», a começar em `at`.
 #[tauri::command(async)]
 pub fn video_edit_import_audio(path: String, at: f64, app: AppHandle) -> Result<EditorView, String> {
-    #[cfg(windows)]
+    #[cfg(video)]
     return imp::import_audio(&path, at, &app);
-    #[cfg(not(windows))]
+    #[cfg(not(video))]
     {
         let _ = (path, at, app);
         Err(NO_EDITOR.into())
@@ -781,13 +830,13 @@ pub fn video_edit_import_audio(path: String, at: f64, app: AppHandle) -> Result<
 
 /// Modo «Anotar»: prepara o pacote das anotações com a imagem do instante `at` e devolve o seu caminho, para se
 /// abrir no editor de imagem.
-#[cfg(windows)]
+#[cfg(video)]
 #[tauri::command(async)]
 pub fn video_annotate_enter(at: f64, app: AppHandle) -> Result<imp::AnnotationsInfo, String> {
     imp::annotate_enter(at, &app)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(video))]
 #[tauri::command(async)]
 pub fn video_annotate_enter(at: f64, app: AppHandle) -> Result<(), String> {
     let _ = (at, app);
@@ -797,9 +846,9 @@ pub fn video_annotate_enter(at: f64, app: AppHandle) -> Result<(), String> {
 /// Sai do modo «Anotar» e acerta os tempos das anotações com o que ficou no pacote.
 #[tauri::command(async)]
 pub fn video_annotate_leave(at: f64, app: AppHandle) -> Result<EditorView, String> {
-    #[cfg(windows)]
+    #[cfg(video)]
     return imp::annotate_leave(at, &app);
-    #[cfg(not(windows))]
+    #[cfg(not(video))]
     {
         let _ = (at, app);
         Err(NO_EDITOR.into())
@@ -809,9 +858,9 @@ pub fn video_annotate_leave(at: f64, app: AppHandle) -> Result<EditorView, Strin
 /// Tira uma anotação do vídeo.
 #[tauri::command(async)]
 pub fn video_annotation_remove(id: String, app: AppHandle) -> Result<EditorView, String> {
-    #[cfg(windows)]
+    #[cfg(video)]
     return imp::remove_annotation(&id, &app);
-    #[cfg(not(windows))]
+    #[cfg(not(video))]
     {
         let _ = (id, app);
         Err(NO_EDITOR.into())
@@ -822,7 +871,7 @@ pub fn video_annotation_remove(id: String, app: AppHandle) -> Result<EditorView,
 /// identificador, esquece todas as camadas (antes de as mandar de novo).
 #[tauri::command]
 pub fn video_edit_layer(request: tauri::ipc::Request, app: AppHandle) -> Result<(), String> {
-    #[cfg(windows)]
+    #[cfg(video)]
     {
         let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
         let Some(id) = header("id") else {
@@ -833,7 +882,7 @@ pub fn video_edit_layer(request: tauri::ipc::Request, app: AppHandle) -> Result<
         let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("esperavam-se os píxeis da camada".into()) };
         imp::set_layer(&id, number("x")? as i32, number("y")? as i32, number("width")? as u32, number("height")? as u32, bytes.clone(), &app)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(video))]
     {
         let _ = (request, app);
         Err(NO_EDITOR.into())
@@ -843,9 +892,9 @@ pub fn video_edit_layer(request: tauri::ipc::Request, app: AppHandle) -> Result<
 /// Começa a gravar uma narração com o microfone.
 #[tauri::command(async)]
 pub fn video_edit_narration_start(app: AppHandle) -> Result<EditorView, String> {
-    #[cfg(windows)]
+    #[cfg(video)]
     return imp::narration_start(&app);
-    #[cfg(not(windows))]
+    #[cfg(not(video))]
     {
         let _ = app;
         Err(NO_EDITOR.into())
@@ -855,9 +904,9 @@ pub fn video_edit_narration_start(app: AppHandle) -> Result<EditorView, String> 
 /// Para a narração: com `keep`, entra na linha «Narração» a começar em `at`; sem, é deitada fora.
 #[tauri::command(async)]
 pub fn video_edit_narration_stop(at: f64, keep: bool, app: AppHandle) -> Result<EditorView, String> {
-    #[cfg(windows)]
+    #[cfg(video)]
     return imp::narration_stop(at, keep, &app);
-    #[cfg(not(windows))]
+    #[cfg(not(video))]
     {
         let _ = (at, keep, app);
         Err(NO_EDITOR.into())
@@ -871,18 +920,31 @@ pub struct Exported {
     path: Option<String>,
 }
 
-/// Guarda o vídeo editado: `mp4` cria um vídeo novo na biblioteca; `gif` e `audio` vão para `destination`.
+/// Guarda o vídeo editado: `mp4` cria um vídeo novo na biblioteca; `file` (um MP4), `gif` e `audio` vão para
+/// `destination`. Com `start` e `end`, só esse trecho.
 #[tauri::command(async)]
-pub fn video_edit_export(format: String, destination: Option<String>, app: AppHandle) -> Result<Exported, String> {
-    #[cfg(windows)]
-    return match imp::export(&format, destination, &app) {
+pub fn video_edit_export(format: String, destination: Option<String>, start: Option<f64>, end: Option<f64>, app: AppHandle) -> Result<Exported, String> {
+    #[cfg(video)]
+    return match imp::export(&format, destination, start.zip(end), &app) {
         Ok(path) => Ok(Exported { path: Some(path) }),
         Err(e) if imp::was_cancelled(&e) => Ok(Exported { path: None }),
         Err(e) => Err(e),
     };
-    #[cfg(not(windows))]
+    #[cfg(not(video))]
     {
-        let _ = (format, destination, app);
+        let _ = (format, destination, start, end, app);
+        Err(NO_EDITOR.into())
+    }
+}
+
+/// «Guardar imagem»: a imagem do instante `at` passa a ser uma captura nova na biblioteca. Devolve o seu caminho.
+#[tauri::command(async)]
+pub fn video_edit_frame(at: f64, app: AppHandle) -> Result<String, String> {
+    #[cfg(video)]
+    return imp::frame_capture(at, &app);
+    #[cfg(not(video))]
+    {
+        let _ = (at, app);
         Err(NO_EDITOR.into())
     }
 }
@@ -900,7 +962,7 @@ pub fn video_edit_close(state: State<AppState>) {
     #[allow(unused_mut)]
     if let Some(mut session) = state.video_edit.lock().unwrap().take() {
         session.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-        #[cfg(windows)]
+        #[cfg(video)]
         imp::narration_discard(&mut session);
         close_session(session);
     }

@@ -6,7 +6,7 @@
 //! cancelar. Nem a moldura nem a barra entram na gravação. Segue `VideoCapture.swift`.
 //!
 //! O vídeo fica num pacote `Toth_aaaa-mm-dd_hh.mm.ss.tothvideo` (uma pasta com `video.mp4` lá dentro), como no Mac.
-//! Por agora só o Windows grava; no macOS ainda não foi feito.
+//! Grava-se no Windows e no macOS: muda só a camada de baixo (`screenrec`, `audiorec`, `mp4`).
 
 use crate::capture::PixelRect;
 use crate::{AppState, shots};
@@ -14,7 +14,9 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindowBuilder};
+#[cfg(not(target_os = "macos"))]
+use tauri::{PhysicalPosition, PhysicalSize};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 const FRAME_LABEL: &str = "video-frame";
 const HUD_LABEL: &str = "video-hud";
@@ -106,7 +108,7 @@ pub struct VideoRun {
     restore_main: bool,
     temp: PathBuf,
     ticking: Arc<AtomicBool>,
-    #[cfg(windows)]
+    #[cfg(video)]
     recorder: Option<crate::recorder::Recorder>,
 }
 
@@ -152,7 +154,26 @@ fn emit_status(app: &AppHandle, status: &Arc<Mutex<VideoStatus>>) {
 fn resize_hud(app: &AppHandle, scale: f64, with_message: bool) {
     if let Some(hud) = app.get_webview_window(HUD_LABEL) {
         let height = if with_message { HUD_MESSAGE_HEIGHT } else { HUD_SIZE.1 };
+        #[cfg(target_os = "macos")]
+        let _ = (scale, hud.set_size(tauri::LogicalSize::new(HUD_SIZE.0, height)));
+        #[cfg(not(target_os = "macos"))]
         let _ = hud.set_size(PhysicalSize::new((HUD_SIZE.0 * scale).round() as u32, (height * scale).round() as u32));
+    }
+}
+
+/// Põe uma janela nossa no ecrã que começa em `origin`: canto em `at` e tamanho `size`, em píxeis desse ecrã. No Mac
+/// o ambiente de trabalho mede-se em pontos (e `origin` já vem em pontos): converte-se com a escala do ecrã.
+fn place(window: &tauri::WebviewWindow, origin: (i32, i32), at: (i32, i32), size: (i32, i32), scale: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = window.set_size(tauri::LogicalSize::new(size.0 as f64 / scale, size.1 as f64 / scale));
+        let _ = window.set_position(tauri::LogicalPosition::new(origin.0 as f64 + at.0 as f64 / scale, origin.1 as f64 + at.1 as f64 / scale));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = scale;
+        let _ = window.set_position(PhysicalPosition::new(origin.0 + at.0, origin.1 + at.1));
+        let _ = window.set_size(PhysicalSize::new(size.0 as u32, size.1 as u32));
     }
 }
 
@@ -188,7 +209,7 @@ fn hud_position(rect: PixelRect, screen: (i32, i32), size: (i32, i32), scale: f6
 /// Abre a moldura e a barra sobre a área escolhida: `rect` em píxeis físicos do ecrã que começa em `origin` e mede
 /// `screen`. A gravação só começa quando se carrega em «Gravar».
 pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: PixelRect, window: Option<u32>, scale: f64, restore_main: bool) -> Result<(), String> {
-    if cfg!(not(windows)) {
+    if cfg!(not(video)) {
         return Err("A gravação de vídeo ainda não está disponível nesta versão para este sistema.".into());
     }
     let state = app.state::<AppState>();
@@ -217,8 +238,7 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
         .build()
         .map_err(|e| format!("não foi possível abrir a moldura da gravação: {e}"))?;
     let _ = frame.set_ignore_cursor_events(true);
-    let _ = frame.set_position(PhysicalPosition::new(origin.0 + rect.x - pad, origin.1 + rect.y - pad));
-    let _ = frame.set_size(PhysicalSize::new((rect.width + 2 * pad) as u32, (rect.height + 2 * pad) as u32));
+    place(&frame, origin, (rect.x - pad, rect.y - pad), (rect.width + 2 * pad, rect.height + 2 * pad), scale);
     let _ = frame.show();
 
     // a barra: nunca fica com o teclado (a janela que se grava continua ativa) nem entra na gravação
@@ -236,8 +256,7 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
         .visible(false)
         .build()
         .map_err(|e| format!("não foi possível abrir a barra da gravação: {e}"))?;
-    let _ = hud.set_position(PhysicalPosition::new(origin.0 + hx, origin.1 + hy));
-    let _ = hud.set_size(PhysicalSize::new(size.0 as u32, size.1 as u32));
+    place(&hud, origin, (hx, hy), size, scale);
     let _ = hud.show();
 
     *state.video.lock().unwrap() = Some(VideoRun {
@@ -249,7 +268,7 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
         restore_main,
         temp,
         ticking: Arc::new(AtomicBool::new(false)),
-        #[cfg(windows)]
+        #[cfg(video)]
         recorder: None,
     });
     Ok(())
@@ -281,12 +300,12 @@ fn save_audio_choice(app: &AppHandle, system: bool, microphone: bool) {
     }
 }
 
-#[cfg(windows)]
+#[cfg(video)]
 fn microphone_denied(error: &str) -> (String, String) {
     ("O microfone não ligou. Confirme que há um microfone e que o Windows deixa as aplicações usá-lo (Definições › Privacidade e segurança › Microfone). O vídeo grava sem microfone.".into(), error.to_string())
 }
 
-#[cfg(windows)]
+#[cfg(video)]
 fn system_audio_failed(error: &str) -> (String, String) {
     ("O áudio do sistema não ligou: o vídeo grava sem ele.".into(), error.to_string())
 }
@@ -300,7 +319,7 @@ pub fn video_status(state: State<AppState>) -> Result<VideoStatus, String> {
 /// «Gravar»: começa a gravação da área (ou da janela) com o áudio escolhido na barra.
 #[tauri::command]
 pub fn video_record(app: AppHandle) {
-    #[cfg(windows)]
+    #[cfg(video)]
     std::thread::spawn(move || {
         use crate::recorder::Recorder;
         use crate::screenrec::Target;
@@ -315,9 +334,16 @@ pub fn video_record(app: AppHandle) {
             let s = run.status.lock().unwrap();
             (s.system, s.microphone)
         };
+        #[cfg(windows)]
         let target = match run.window {
             Some(id) => Target::Window { hwnd: id as usize as isize },
             None => Target::Region { screen_x: run.origin.0 + run.rect.x, screen_y: run.origin.1 + run.rect.y, x: run.rect.x as u32, y: run.rect.y as u32, width: run.rect.width as u32, height: run.rect.height as u32 },
+        };
+        // (no Mac o canto do ecrã vem em pontos e a área em píxeis desse ecrã)
+        #[cfg(target_os = "macos")]
+        let target = match run.window {
+            Some(id) => Target::Window { id },
+            None => Target::Region { screen_x: run.origin.0, screen_y: run.origin.1, x: run.rect.x as u32, y: run.rect.y as u32, width: run.rect.width as u32, height: run.rect.height as u32 },
         };
         match Recorder::start(target, run.temp.clone(), system, microphone) {
             Ok((recorder, problems)) => {
@@ -367,13 +393,13 @@ pub fn video_record(app: AppHandle) {
             Err(message) => set_message(&app, run, Some((message, String::new()))),
         }
     });
-    #[cfg(not(windows))]
+    #[cfg(not(video))]
     let _ = app;
 }
 
 #[tauri::command]
 pub fn video_pause(app: AppHandle, state: State<AppState>) {
-    #[cfg(windows)]
+    #[cfg(video)]
     if let Some(run) = state.video.lock().unwrap().as_ref() {
         if let Some(recorder) = run.recorder.as_ref() {
             let mut s = run.status.lock().unwrap();
@@ -391,7 +417,7 @@ pub fn video_pause(app: AppHandle, state: State<AppState>) {
         }
         emit_status(&app, &run.status);
     }
-    #[cfg(not(windows))]
+    #[cfg(not(video))]
     let _ = (app, state);
 }
 
@@ -410,7 +436,7 @@ pub fn video_toggle(source: String, app: AppHandle, state: State<AppState>) {
     let mut message = None;
     #[allow(unused_mut)]
     let mut on = wanted;
-    #[cfg(windows)]
+    #[cfg(video)]
     if let Some(recorder) = run.recorder.as_mut() {
         use toth_core::audio::AudioSource;
         let which = if microphone { AudioSource::Microphone } else { AudioSource::System };
@@ -451,7 +477,7 @@ pub fn video_stop(app: AppHandle) {
             emit_status(&app, &run.status);
         }
         let Some(run) = end(&app) else { return };
-        #[cfg(windows)]
+        #[cfg(video)]
         let outcome = match run.recorder {
             Some(recorder) => {
                 let (width, height) = recorder.size();
@@ -463,7 +489,7 @@ pub fn video_stop(app: AppHandle) {
             }
             None => Err("a gravação não chegou a começar".to_string()),
         };
-        #[cfg(not(windows))]
+        #[cfg(not(video))]
         let outcome: Result<PathBuf, String> = Err("A gravação de vídeo ainda não está disponível nesta versão para este sistema.".into());
         let _ = std::fs::remove_file(&run.temp);
         shots::show_main(&app);
@@ -478,7 +504,7 @@ pub fn video_stop(app: AppHandle) {
 pub fn video_cancel(app: AppHandle) {
     std::thread::spawn(move || {
         if let Some(run) = end(&app) {
-            #[cfg(windows)]
+            #[cfg(video)]
             if let Some(recorder) = run.recorder {
                 let _ = recorder.finish(true);
             }

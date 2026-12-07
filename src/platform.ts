@@ -14,6 +14,10 @@ const MAC_PHRASES: Record<string, string> = {
     "Use ⌃, ⌥ or ⌘ (or a function key). Avoid combinations macOS already uses, such as ⌘Tab or ⇧⌘4.",
   "Use também Ctrl, Alt ou a tecla Windows (ou uma tecla de função, como F5).": "Use também ⌃, ⌥ ou ⌘ (ou uma tecla de função, como F5).",
   "Also use Ctrl, Alt or the Windows key (or a function key, such as F5).": "Also use ⌃, ⌥ or ⌘ (or a function key, such as F5).",
+  "O microfone não ligou. Confirme que há um microfone e que o Windows deixa as aplicações usá-lo (Definições › Privacidade e segurança › Microfone). O vídeo grava sem microfone.":
+    "O microfone não ligou. Confirme que há um microfone e que o macOS deixa o Toth Preview usá-lo (Definições do Sistema › Privacidade e segurança › Microfone). O vídeo grava sem microfone.",
+  "The microphone did not start. Check that there is a microphone and that Windows lets apps use it (Settings › Privacy & security › Microphone). The video records without microphone.":
+    "The microphone did not start. Check that there is a microphone and that macOS lets Toth Preview use it (System Settings › Privacy & Security › Microphone). The video records without microphone.",
   "O ícone muda nas janelas do Toth, na barra de tarefas e na área de notificação. O ícone do atalho no menu Iniciar não muda.":
     "O ícone muda no Dock, no ⌘Tab, no Stage Manager e na barra de menus; a app no Finder fica com o mesmo ícone. O Toth reinicia para o mostrar.",
   "The icon changes on Toth's windows, on the taskbar and in the notification area. The Start menu shortcut icon does not change.":

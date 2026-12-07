@@ -19,6 +19,10 @@ Versão multiplataforma (Windows 10+ e macOS) do [Toth](https://github.com/Lesta
 - Windows e macOS saem juntos em cada versão, com o nome «Toth Preview (Beta)». Não se usa a marca «pre-release» do GitHub, porque a app ignora essas versões ao procurar atualizações.
 - A referência de comportamento é a app Swift: em caso de dúvida, ver como o Toth faz (o código está em `LestatPirate/toth`).
 
+## A barra do vídeo (decisão do autor, dezembro de 2026)
+
+Um vídeo abre como no Snagit: a imagem e, por baixo, **uma só linha** com tudo (`src/videobar.ts`, `#vbar`): reproduzir, imagem anterior/seguinte, tempo, a barra com o cursor e as alças verde (início) e vermelha (fim), cortar o trecho (fica uma marca amarela), desfazer/refazer, velocidade e volume só para rever, guardar a imagem atual como captura (`video_edit_frame`), GIF, vídeo novo na biblioteca e MP4 para uma pasta à escolha (formato `file`), do trecho ou do vídeo todo (`video_edit_export` com `start`/`end`). A linha é sempre escura e só tem ícones: **os nomes das funcionalidades aparecem ao parar o rato** (decisão do autor, também para as ferramentas do editor de imagem). Usa a mesma sessão e os mesmos comandos do editor (`video_edit_open`, `video_edit`): os cortes ficam em `edicao.json`. O editor completo (linha de tempo, velocidade, música, narração, tela, anotações) continua no código mas **não se abre de lado nenhum**: o autor quer estudar depois como voltar a oferecer essas opções a partir desta barra. Falta nesta barra, em relação ao Snagit: juntar vários vídeos e criar uma cópia sem som.
+
 ## Estrutura
 
 - `crates/toth-core/`: lógica pura portada do `CaptureCore` do Swift (modelo, formato `.capture`, edição com desfazer/refazer, costura da rolagem, reparação, máscaras de área). Sem dependências de sistema; é aqui que estão quase todos os testes.
@@ -57,6 +61,8 @@ A versão para macOS já se compila e abre num Mac (Rust pelo `rustup` do Homebr
 - **Dicas** (`src/tooltip.ts`): o texto continua em `title`, mas quem o mostra somos nós (as dicas do sistema não aparecem de forma fiável na janela da app no Mac). **O painel da direita não tem texto de ajuda à vista** (pedido do autor): uma nota `<p class="note-small">` no painel fica reduzida a um «i» e o texto aparece ao parar o rato.
 - **Ícone à escolha**: no Mac muda o do Dock (`applicationIconImage`) e o do pacote no Finder (`NSWorkspace.setIcon`), como `AppIcon.swift`. O Stage Manager só vai buscar o ícone quando a app abre: por isso, ao escolher um ícone, a app reinicia sozinha (`app_relaunch`), com a mesma captura e as Preferências abertas.
 
+- **Vídeo** (gravar, ler, exportar): o gravador (`recorder.rs`), a exportação (`videoexport.rs`) e os comandos do editor (`videoedit.rs`) são os mesmos do Windows, atrás de `#[cfg(video)]` (definido em `build.rs` para Windows e macOS). Por baixo, cada sistema tem a sua camada com a mesma interface: no Mac são `src-tauri/src/mac/{mp4,mediaread,screenrec,audiorec}.rs`, que chamam `src-tauri/macos/tothmedia.m` (Objective-C, compilado pelo `build.rs` com a crate `cc`: AVAssetWriter, AVAssetReader, ScreenCaptureKit para o ecrã e o áudio do sistema, AVCaptureSession para o microfone). Os testes de `mediaread` e `videoexport` correm no Mac. O pacote pede o macOS 13 e tem `src-tauri/Info.plist` com o texto do pedido do microfone. Nas gravações do Mac só a faixa da mistura fica marcada para tocar (como no Toth).
+
 Para ver a interface sem capturar o ecrã do autor: renderizar `dist/index.html` numa WKWebView fora do ecrã, com um `__TAURI_INTERNALS__` falso.
 
 O resto do que é específico de sistema foi escrito e testado só no Windows. Por verificar e corrigir:
@@ -64,9 +70,9 @@ O resto do que é específico de sistema foi escrito e testado só no Windows. P
 1. Arranque, janela principal, bandeja (barra de menus) e atalho global.
 2. Captura: `xcap` precisa da permissão «Gravação de ecrã»; ver se o pedido aparece e se as janelas de sobreposição cobrem cada monitor (incluindo Retina e vários ecrãs).
 3. `src-tauri/src/window_shot.rs`: a captura isolada de uma janela (com sombra) só existe no Windows; no Mac devolve `None` e a janela é recortada do ecrã. Falta a versão macOS (ScreenCaptureKit ou `CGWindowListCreateImage`).
-4. `src-tauri/src/ocr.rs`: o OCR só existe no Windows (`Windows.Media.Ocr`). Falta a versão macOS com o Vision; `ocr::supported()` passa então a `true`.
-5. Gravação de vídeo: só existe no Windows (`videocap::start` devolve um erro nos outros sistemas). Falta a versão macOS: um `ScreenRecordingSource` com o ScreenCaptureKit (imagem, áudio do sistema e microfone) e um escritor com o AVAssetWriter que implemente `toth_core::recording::RecordingSink`; o motor, a barra, o pacote e o leitor já servem. Referência: `VideoRecorder.swift` e `VideoCapture.swift` do Toth.
-6. Editor de vídeo: também só existe no Windows (no Mac os vídeos abrem no leitor simples, `src/player.ts`). A interface (`src/videoeditor.ts`, `src/videoannotate.ts`) e o núcleo (`timeline.rs`, `videoedit.rs`, `videofx.rs`) já servem os dois sistemas; falta a parte que lê e escreve vídeo: os equivalentes macOS de `mediaread.rs` (ler imagens e som de qualquer instante), `mp4.rs` (escrever MP4/M4A) e, por cima deles, `videoexport.rs` e os comandos de `src-tauri/src/videoedit.rs`, hoje atrás de `#[cfg(windows)]`. Com AVFoundation (AVAssetReader/AVAssetWriter) ou reaproveitando as mesmas contas em Rust.
+4. OCR no Mac: feito com o Vision (`src-tauri/macos/tothocr.m`, português e inglês, como no Toth). Testado com `--ocr` numa imagem sintética e pelo autoteste de captura.
+5. Gravação de vídeo no Mac: feita (ver acima). Confirmado com `--record-test`: imagem e áudio do sistema. Por confirmar pelo autor na app instalada: a moldura e a barra no sítio certo (Retina e vários ecrãs), o microfone, gravar uma janela.
+6. Editor de vídeo completo (`src/videoeditor.ts`, `src/videoannotate.ts`): a parte de sistema já existe nos dois; a interface está guardada mas não se abre (ver «A barra do vídeo»).
 6. Captura com rolagem: a moldura é uma janela transparente e que ignora cliques (`macOSPrivateApi` está ligado para isso). Confirmar.
 9. Atualização: no Mac abre o `.dmg` descarregado. Desinstalação: apaga os dados; a app fica para arrastar para o Lixo.
 

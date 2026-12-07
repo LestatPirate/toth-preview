@@ -9,7 +9,8 @@ import { closeLibrary, filterItems, fold, initLibrary, libraryIsOpen, openLibrar
 import { applyShortcut, closePrefs, currentSettings, initPrefs, openPrefs, prefsAreOpen, selectedIcon, showCaptureShortcut } from "./prefs";
 import { checkCrashAtLaunch, checkUpdates } from "./extras";
 import { initPlayer, isVideoPath, openVideo } from "./player";
-import { initVideoEditor, openVideoEditor } from "./videoeditor";
+import { initVideoEditor } from "./videoeditor";
+import { initVideoBar, openVideoBar } from "./videobar";
 import { annotationsPath, finishAnnotating, initAnnotate, isAnnotating, refreshOverlayDrawings, startAnnotating } from "./videoannotate";
 import { L, applyLanguage, initLanguage, locale } from "./i18n";
 import { applyIcons, setIcon, type IconName } from "./icons";
@@ -52,7 +53,7 @@ import { initQuickStyles, purgeQuickStyles, quickStyles, refreshQuickStyles, sav
 import { showSheet } from "./sheet";
 import { initTooltips } from "./tooltip";
 import { isMac } from "./platform";
-import { blockAt, clickBlock, copyRecognized, editBlock, initOcr, leaveOcr, ocrBlocks, ocrBusy, ocrMarked, recognize } from "./ocrtool";
+import { blockAt, clickBlock, copyRecognized, editAllBlocks, editBlock, initOcr, leaveOcr, ocrBlocks, ocrBusy, ocrMarked, recognize } from "./ocrtool";
 import { boxCorners, boxRotationHandle, canvasSize, drawGroupBox, drawGuides, drawLasso, drawSelection, drawTextBlocks, render, rotationHandle, selectionBox, type RenderSource } from "./render";
 import { STAMP_EMOJI, STAMP_SYMBOLS, stampCell } from "./stamps";
 import { initStrip, markStripCurrent, refreshStrip, setHiddenFromStrip, stripPaths, toggleStrip } from "./strip";
@@ -95,6 +96,7 @@ interface StartupArgs {
   open: string | null;
   render_out: string | null;
   selftest: boolean;
+  ocr_edit: boolean;
   capture_selftest: boolean;
   library_selftest: boolean;
   panel: string | null;
@@ -1763,9 +1765,9 @@ function escape(): void {
 async function openPath(path: string): Promise<void> {
   // abrir outra coisa a meio de anotar um vídeo conclui primeiro a anotação
   if (isAnnotating() && path !== annotationsPath()) await finishAnnotating();
-  // os vídeos abrem no editor de vídeo (ou, onde ele ainda não existe, no leitor simples), por cima deste editor
+  // os vídeos abrem na barra do vídeo (ou, num sistema que não leia vídeo, no leitor simples), por cima deste editor
   if (isVideoPath(path)) {
-    if (!(await openVideoEditor(path))) await openVideo(path);
+    if (!(await openVideoBar(path))) await openVideo(path);
     return;
   }
   try {
@@ -2559,6 +2561,18 @@ function bindControls(): void {
   initOcr({
     rendered: renderedPixels,
     commit,
+    addImage: async (pixels) => {
+      // (a imagem que tapa o texto original fica dentro da captura, como uma imagem colada)
+      const tmp = document.createElement("canvas");
+      tmp.width = pixels.width;
+      tmp.height = pixels.height;
+      tmp.getContext("2d")!.putImageData(pixels, 0, 0);
+      const png = await new Promise<Blob | null>((resolve) => tmp.toBlob(resolve, "image/png"));
+      if (!png || !source) throw new Error("não foi possível preparar a imagem");
+      const asset = await invoke<string>("add_asset", new Uint8Array(await png.arrayBuffer()));
+      source.assets.set(asset, await createImageBitmap(png));
+      return asset;
+    },
     editText: async (id) => {
       setTool("select");
       select(id);
@@ -2718,6 +2732,7 @@ function bindCapture(): void {
     void openPath(e.payload);
   });
   initPlayer({ showError });
+  initVideoBar({ showError, libraryChanged: () => void refreshStrip(), openPath });
   initVideoEditor({
     showError,
     libraryChanged: () => void refreshStrip(),
@@ -3111,6 +3126,18 @@ window.addEventListener("DOMContentLoaded", async () => {
     return;
   }
   bindCapture();
+  if (args.open && args.ocr_edit) {
+    // autoteste do «Texto da imagem»: todas as linhas passam a texto editável e o resultado é gravado
+    try {
+      await openPath(args.open);
+      await recognize();
+      await editAllBlocks();
+      await invoke("finish_render", await renderPng(source!, 1));
+    } catch (err) {
+      await invoke("fail_render", { message: String(err) });
+    }
+    return;
+  }
   if (args.open && args.selftest) {
     try {
       await editSelfTest(args.open);
