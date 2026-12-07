@@ -12,16 +12,21 @@ mod library;
 #[cfg(windows)]
 mod audiorec;
 #[cfg(windows)]
+mod mediaread;
+#[cfg(windows)]
 mod mp4;
 #[cfg(windows)]
 mod recorder;
 #[cfg(windows)]
 mod screenrec;
+#[cfg(windows)]
+mod videoexport;
 mod ocr;
 mod scrollcap;
 mod textcap;
 mod uninstall;
 mod videocap;
+mod videoedit;
 mod updates;
 mod settings;
 mod shots;
@@ -136,6 +141,7 @@ struct AppState {
     /// A captura com rolagem em curso.
     scroll: Mutex<Option<scrollcap::ScrollRun>>,
     video: Mutex<Option<videocap::VideoRun>>,
+    video_edit: Mutex<Option<videoedit::EditSession>>,
     /// O reconhecimento de texto das capturas da biblioteca, em segundo plano.
     indexer: desk::Indexer,
     /// A versão nova encontrada na última verificação de atualizações.
@@ -487,6 +493,44 @@ pub fn run() {
         }
         return;
     }
+    // Diagnóstico: `--sample-video <saída.mp4> <segundos>` cria um vídeo sintético (uma barra a andar sobre um fundo
+    // de cor, um tom no sistema e outro no microfone), para testar o editor sem gravar o ecrã de ninguém.
+    #[cfg(windows)]
+    if args.len() == 3 && args[0] == "--sample-video" {
+        use toth_core::audio::{AudioSource, video_bitrate};
+        let seconds: f64 = args[2].parse().unwrap_or(8.0);
+        let (width, height) = (640u32, 360u32);
+        let made = mp4::Mp4Writer::create(std::path::Path::new(&args[1]), width, height, video_bitrate(width, height)).and_then(|writer| {
+            let mut engine = toth_core::recording::RecordingEngine::new(writer, true, true);
+            let mut frame = vec![0u8; (width * height * 4) as usize];
+            for i in 0..(seconds * 100.0) as usize {
+                let (now, t) = (1000.0 + i as f64 / 100.0, i as f64 / 100.0);
+                if i % 3 == 0 {
+                    let bar = ((t / seconds) * (width - 40) as f64) as usize;
+                    for y in 0..height as usize {
+                        for x in 0..width as usize {
+                            let px = if x >= bar && x < bar + 40 { [255, 255, 255, 255] } else { [(60 + y / 3) as u8, 90, (40 + x / 5) as u8, 255] };
+                            frame[(y * width as usize + x) * 4..][..4].copy_from_slice(&px);
+                        }
+                    }
+                    engine.ingest_video(&frame, now);
+                }
+                let tone = |hz: f32, amp: f32| -> Vec<f32> { (0..480).flat_map(|n| [((i * 480 + n) as f32 * hz * std::f32::consts::TAU / 48_000.0).sin() * amp; 2]).collect() };
+                engine.ingest_audio(AudioSource::System, &tone(440.0, if (t as usize) % 2 == 0 { 0.5 } else { 0.0 }), now);
+                engine.ingest_audio(AudioSource::Microphone, &tone(220.0, 0.15), now);
+                engine.pump(now);
+            }
+            engine.finish(1000.0 + seconds, false)
+        });
+        match made {
+            Ok(end) => println!("vídeo sintético de {end:.2} s"),
+            Err(e) => {
+                println!("ERRO: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let startup = StartupArgs::parse(&args);
     let testing = startup.testing();
     if testing {
@@ -510,7 +554,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(shots::shortcut_plugin())
-        .manage(AppState { session: Mutex::new(None), startup, capture: Mutex::new(None), settings: Mutex::new(settings::Settings::default()), text_capture: Mutex::new(None), scroll: Mutex::new(None), video: Mutex::new(None), area: Mutex::new(areas::AreaState::default()), indexer: desk::Indexer::default(), update: Mutex::new(None), uninstall: Mutex::new(None) })
+        .manage(AppState { session: Mutex::new(None), startup, capture: Mutex::new(None), settings: Mutex::new(settings::Settings::default()), text_capture: Mutex::new(None), scroll: Mutex::new(None), video: Mutex::new(None), video_edit: Mutex::new(None), area: Mutex::new(areas::AreaState::default()), indexer: desk::Indexer::default(), update: Mutex::new(None), uninstall: Mutex::new(None) })
         .setup(move |app| {
             if let Ok(path) = desk::settings_path(app.handle()) {
                 *app.state::<AppState>().settings.lock().unwrap() = settings::Settings::load(&path);
@@ -561,6 +605,21 @@ pub fn run() {
             videocap::video_cancel,
             videocap::video_open,
             videocap::video_export,
+            videoedit::video_edit_open,
+            videoedit::video_edit,
+            videoedit::video_edit_snap,
+            videoedit::video_edit_waves,
+            videoedit::video_edit_reverse,
+            videoedit::video_edit_import_audio,
+            videoedit::video_edit_narration_start,
+            videoedit::video_edit_narration_stop,
+            videoedit::video_annotate_enter,
+            videoedit::video_annotate_leave,
+            videoedit::video_edit_layer,
+            videoedit::video_annotation_remove,
+            videoedit::video_edit_export,
+            videoedit::video_edit_export_cancel,
+            videoedit::video_edit_close,
             textcap::text_capture_info,
             textcap::text_capture_image,
             textcap::text_capture_copy,

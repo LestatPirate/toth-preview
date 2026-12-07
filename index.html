@@ -453,6 +453,87 @@
     </div>
 
     <div id="context-menu" class="context-menu" role="menu" hidden></div>
+    <div id="veditor" class="veditor" hidden>
+      <header class="toolbar ve-bar">
+        <h2 id="ve-title" data-no-l></h2>
+        <span id="ve-info" class="muted" data-no-l></span>
+        <span class="separator"></span>
+        <button id="ve-undo" type="button" data-icon="undo" title="Desfazer (Ctrl+Z)">Desfazer</button>
+        <button id="ve-redo" type="button" data-icon="redo" title="Refazer (Ctrl+Y)">Refazer</button>
+        <span class="separator"></span>
+        <button id="ve-cut-join" type="button" data-icon="cutJoin" title="Cortar o trecho marcado e juntar (Delete)">Cortar e juntar</button>
+        <button id="ve-cut-gap" type="button" data-icon="cutGap" title="Cortar o trecho marcado deixando um espaço (Shift+Delete)">Cortar deixando espaço</button>
+        <button id="ve-split" type="button" data-icon="split" title="Quebra: divide o clipe em dois blocos na posição de reprodução (B)">Quebra</button>
+        <span class="separator"></span>
+        <button id="ve-copy" type="button" data-icon="copy" title="Copiar o trecho marcado (Ctrl+C)">Copiar</button>
+        <button id="ve-paste" type="button" data-icon="paste" title="Colar na posição de reprodução, inserindo (Ctrl+V); Ctrl+Shift+V cola por cima">Colar</button>
+        <span class="separator"></span>
+        <div class="ve-save-box">
+          <button id="ve-speed" type="button" data-icon="speed" title="Velocidade do trecho marcado (ou do vídeo todo, sem nada marcado)">Velocidade</button>
+          <div id="ve-speed-menu" class="ve-menu ve-menu-left" hidden></div>
+        </div>
+        <button id="ve-canvas-button" type="button" data-icon="canvas" title="Tela do vídeo: o tamanho e a rotação com que ele sai">Tela</button>
+        <button id="ve-annotate" type="button" data-icon="arrow" title="Anotar sobre o vídeo, na imagem da posição de reprodução (A)">Anotar</button>
+        <button id="ve-reverse" type="button" data-icon="reverse" title="Inverter o trecho marcado (passa a tocar de trás para a frente)">Inverter</button>
+        <div class="ve-save-box">
+          <button id="ve-audio" type="button" data-icon="music" title="Áudio: importar música ou gravar uma narração">Áudio</button>
+          <div id="ve-audio-menu" class="ve-menu ve-menu-left" hidden>
+            <button id="ve-import-music" type="button">Importar música…</button>
+            <button id="ve-narrate" type="button" data-no-l>Gravar narração</button>
+          </div>
+        </div>
+        <span class="spacer"></span>
+        <button id="ve-reveal" type="button" data-icon="open" title="Mostrar no Explorador">Mostrar no Explorador</button>
+        <div class="ve-save-box">
+          <button id="ve-save" class="primary" type="button" data-icon="export" data-icon-label title="Guardar o vídeo editado num ficheiro novo">Guardar</button>
+          <div id="ve-save-menu" class="ve-menu" hidden>
+            <button id="ve-save-mp4" type="button">Vídeo (MP4), na biblioteca</button>
+            <button id="ve-save-gif" type="button">GIF animado…</button>
+            <button id="ve-save-audio" type="button">Só o áudio (M4A)…</button>
+          </div>
+        </div>
+        <button id="ve-close" type="button" data-icon="close" title="Fechar (Esc)">Fechar</button>
+      </header>
+      <div id="ve-stage" class="ve-stage">
+        <div id="ve-frame" class="ve-frame">
+          <video id="ve-video" playsinline></video>
+          <canvas id="ve-overlay"></canvas>
+        </div>
+      </div>
+      <div id="ve-canvas-menu" class="ve-lane-menu ve-canvas-menu" hidden></div>
+      <div id="ve-lane-menu" class="ve-lane-menu" hidden></div>
+      <div class="ve-transport">
+        <button id="ve-play" type="button" title="Reproduzir (Espaço)"></button>
+        <span id="ve-time" data-no-l></span>
+        <span id="ve-selection" class="muted" data-no-l></span>
+        <span id="ve-loading" class="muted">A preparar o som…</span>
+        <span class="spacer"></span>
+        <button id="ve-zoom-out" type="button" data-icon="minus" title="Afastar a linha de tempo (−)">Afastar</button>
+        <button id="ve-zoom-fit" type="button" title="Ver o vídeo todo (0)">Ajustar</button>
+        <button id="ve-zoom-in" type="button" data-icon="plus" title="Aproximar a linha de tempo (+)">Aproximar</button>
+      </div>
+      <div class="ve-timeline">
+        <div id="ve-headers" class="ve-headers"></div>
+        <canvas id="ve-canvas"></canvas>
+      </div>
+      <div id="ve-progress" class="ve-progress" hidden>
+        <div class="ve-progress-box">
+          <p id="ve-progress-label" data-no-l></p>
+          <progress id="ve-progress-bar" max="1" value="0"></progress>
+          <button id="ve-progress-cancel" type="button">Cancelar</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="annotate-bar" class="annotate-bar" hidden>
+      <span>A anotar o vídeo em</span>
+      <b id="annotate-time" data-no-l></b>
+      <span id="annotate-note" class="muted" data-no-l></span>
+      <button id="annotate-follow" type="button" title="Seguir: arraste a anotação marcada para onde deve estar neste instante e carregue aqui; no vídeo, ela desloca-se do início até aí">Seguir</button>
+      <button id="annotate-unfollow" type="button" title="A anotação marcada deixa de se deslocar">Deixar de seguir</button>
+      <button id="annotate-done" class="primary" type="button">Voltar ao vídeo</button>
+    </div>
+
     <div id="player" class="sheet" hidden>
       <div class="sheet-panel player-panel" role="dialog" aria-label="Vídeo">
         <div class="sheet-header">

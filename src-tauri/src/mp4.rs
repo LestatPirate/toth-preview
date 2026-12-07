@@ -99,21 +99,40 @@ pub struct Mp4Writer {
 }
 
 impl Mp4Writer {
-    /// `width` e `height` pares (ver `toth_core::audio::video_size`).
-    pub fn create(path: &Path, width: u32, height: u32, bitrate: u32) -> Result<Self, String> {
+    /// Um ficheiro com uma só faixa de áudio (a mistura): para guardar um vídeo editado.
+    pub fn create_mixed(path: &Path, width: u32, height: u32, bitrate: u32) -> Result<Self, String> {
         startup()?;
         let _ = std::fs::remove_file(path);
-        match Self::open(path, width, height, bitrate, true) {
+        Self::open(path, width, height, bitrate, &crate::mediaread::TRACK_RATES[..1])
+    }
+
+    /// Um ficheiro só com imagem, sem som: para os trechos de vídeo invertidos.
+    pub fn create_video_only(path: &Path, width: u32, height: u32, bitrate: u32) -> Result<Self, String> {
+        startup()?;
+        let _ = std::fs::remove_file(path);
+        Self::open(path, width, height, bitrate, &[])
+    }
+
+    /// `width` e `height` pares (ver `toth_core::audio::video_size`).
+    pub fn create(path: &Path, width: u32, height: u32, bitrate: u32) -> Result<Self, String> {
+        Self::create_with_rates(path, width, height, bitrate, &crate::mediaread::TRACK_RATES)
+    }
+
+    /// Com os débitos (bytes por segundo) de cada faixa de áudio: a mistura, o sistema e o microfone.
+    pub fn create_with_rates(path: &Path, width: u32, height: u32, bitrate: u32, rates: &[u32]) -> Result<Self, String> {
+        startup()?;
+        let _ = std::fs::remove_file(path);
+        match Self::open(path, width, height, bitrate, rates) {
             Ok(w) => Ok(w),
             Err(_) => {
                 // sem as faixas separadas (há sistemas que só aceitam uma faixa de áudio por ficheiro)
                 let _ = std::fs::remove_file(path);
-                Self::open(path, width, height, bitrate, false)
+                Self::open(path, width, height, bitrate, &rates[..1])
             }
         }
     }
 
-    fn open(path: &Path, width: u32, height: u32, bitrate: u32, separate_tracks: bool) -> Result<Self, String> {
+    fn open(path: &Path, width: u32, height: u32, bitrate: u32, rates: &[u32]) -> Result<Self, String> {
         unsafe {
             let mut attributes = None;
             MFCreateAttributes(&mut attributes, 4).map_err(fail("atributos"))?;
@@ -131,8 +150,7 @@ impl Mp4Writer {
             writer.SetInputMediaType(video, &input, None).map_err(fail("o codificador H.264 não aceitou este tamanho"))?;
 
             let mut audio = Vec::new();
-            // a mistura a 128 kbit/s; as faixas separadas a 96 kbit/s
-            let rates: &[u32] = if separate_tracks { &[16_000, 12_000, 12_000] } else { &[16_000] };
+            // (a mistura a 128 kbit/s, o sistema a 160 e o microfone a 96: ver `mediaread::TRACK_RATES`)
             for &rate in rates {
                 let stream = writer.AddStream(&audio_type(&MFAudioFormat_AAC, rate).map_err(fail("formato do áudio"))?).map_err(fail("faixa de áudio"))?;
                 writer.SetInputMediaType(stream, &audio_type(&MFAudioFormat_PCM, 192_000).map_err(fail("formato do áudio"))?, None).map_err(fail("o codificador AAC não aceitou o áudio"))?;
@@ -150,15 +168,50 @@ impl Mp4Writer {
     }
 
     fn write_audio(&mut self, stream: u32, samples: &[f32], frame: i64) -> Result<(), String> {
-        let Some(writer) = &self.writer else { return Ok(()) };
         self.pcm.clear();
         self.pcm.extend(samples.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));
+        self.write_pcm_bytes(stream, samples.len() / 2, frame)
+    }
+
+    /// Escreve o que está em `self.pcm` (16 bits, estéreo) na faixa `stream`, a começar no frame `frame`.
+    fn write_pcm_bytes(&mut self, stream: u32, frames: usize, frame: i64) -> Result<(), String> {
+        let Some(writer) = &self.writer else { return Ok(()) };
         let time = (frame as f64 * HNS / 48_000.0).round() as i64;
-        let duration = ((samples.len() / 2) as f64 * HNS / 48_000.0).round() as i64;
+        let duration = (frames as f64 * HNS / 48_000.0).round() as i64;
         unsafe {
             let s = sample(&self.pcm, time, duration).map_err(fail("áudio"))?;
             writer.WriteSample(stream, &s).map_err(fail("áudio"))
         }
+    }
+
+    /// Áudio já em 16 bits (estéreo intercalado a 48 kHz) para a primeira faixa, a começar no frame `frame`.
+    pub fn write_pcm(&mut self, samples: &[i16], frame: i64) -> Result<(), String> {
+        let Some(&stream) = self.audio.first() else { return Ok(()) };
+        self.pcm.clear();
+        self.pcm.extend(samples.iter().flat_map(|v| v.to_le_bytes()));
+        self.write_pcm_bytes(stream, samples.len() / 2, frame)
+    }
+
+    /// Uma imagem já em NV12 compacto (`width` × `height`), no instante `seconds`.
+    pub fn write_nv12(&mut self, nv12: &[u8], seconds: f64) -> Result<(), String> {
+        let Some(writer) = &self.writer else { return Ok(()) };
+        if nv12.len() < (self.width * self.height * 3 / 2) as usize {
+            return Err("Não foi possível escrever o vídeo: fotograma com o tamanho errado".into());
+        }
+        unsafe {
+            let s = sample(nv12, (seconds * HNS).round() as i64, (HNS / FPS as f64) as i64).map_err(fail("vídeo"))?;
+            writer.WriteSample(self.video, &s).map_err(fail("vídeo"))
+        }
+    }
+
+    /// Fecha o ficheiro.
+    pub fn close(&mut self) -> Result<(), String> {
+        RecordingSink::finish(self, 0.0)
+    }
+
+    /// Desiste do ficheiro e apaga-o.
+    pub fn discard(&mut self) {
+        RecordingSink::cancel(self)
     }
 }
 
@@ -192,6 +245,52 @@ impl RecordingSink for Mp4Writer {
     }
 
     fn cancel(&mut self) {
+        self.writer = None;
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Um ficheiro só com áudio (M4A: AAC a 128 kbit/s).
+pub struct M4aWriter {
+    path: PathBuf,
+    writer: Option<IMFSinkWriter>,
+    stream: u32,
+    pcm: Vec<u8>,
+}
+
+impl M4aWriter {
+    pub fn create(path: &Path) -> Result<Self, String> {
+        startup()?;
+        let _ = std::fs::remove_file(path);
+        unsafe {
+            let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, None).map_err(fail("criar o ficheiro"))?;
+            let stream = writer.AddStream(&audio_type(&MFAudioFormat_AAC, 16_000).map_err(fail("formato do áudio"))?).map_err(fail("faixa de áudio"))?;
+            writer.SetInputMediaType(stream, &audio_type(&MFAudioFormat_PCM, 192_000).map_err(fail("formato do áudio"))?, None).map_err(fail("o codificador AAC não aceitou o áudio"))?;
+            writer.BeginWriting().map_err(fail("começar a escrever"))?;
+            Ok(M4aWriter { path: path.to_path_buf(), writer: Some(writer), stream, pcm: Vec::new() })
+        }
+    }
+
+    pub fn write_pcm(&mut self, samples: &[i16], frame: i64) -> Result<(), String> {
+        let Some(writer) = &self.writer else { return Ok(()) };
+        self.pcm.clear();
+        self.pcm.extend(samples.iter().flat_map(|v| v.to_le_bytes()));
+        let time = (frame as f64 * HNS / 48_000.0).round() as i64;
+        let duration = ((samples.len() / 2) as f64 * HNS / 48_000.0).round() as i64;
+        unsafe {
+            let s = sample(&self.pcm, time, duration).map_err(fail("áudio"))?;
+            writer.WriteSample(self.stream, &s).map_err(fail("áudio"))
+        }
+    }
+
+    pub fn close(&mut self) -> Result<(), String> {
+        match self.writer.take() {
+            Some(writer) => unsafe { writer.Finalize().map_err(fail("fechar o ficheiro")) },
+            None => Ok(()),
+        }
+    }
+
+    pub fn discard(&mut self) {
         self.writer = None;
         let _ = std::fs::remove_file(&self.path);
     }

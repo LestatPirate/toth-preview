@@ -56,8 +56,17 @@ pub fn write_extras(package: &Path, info: VideoInfo, poster: Option<Vec<u8>>) {
         p[3] = 255;
     });
     if let Some(image) = image::RgbaImage::from_raw(info.width, info.height, pixels) {
-        let small = if info.width > POSTER_WIDTH { image::imageops::thumbnail(&image, POSTER_WIDTH, (info.height as u64 * POSTER_WIDTH as u64 / info.width as u64).max(1) as u32) } else { image };
-        let _ = small.save(package.join(POSTER_FILE));
+        write_poster(package, &image);
+    }
+}
+
+/// Guarda a miniatura do vídeo no pacote (reduzida, se for larga).
+pub fn write_poster(package: &Path, image: &image::RgbaImage) {
+    let (width, height) = image.dimensions();
+    if width > POSTER_WIDTH {
+        let _ = image::imageops::thumbnail(image, POSTER_WIDTH, (height as u64 * POSTER_WIDTH as u64 / width as u64).max(1) as u32).save(package.join(POSTER_FILE));
+    } else {
+        let _ = image.save(package.join(POSTER_FILE));
     }
 }
 

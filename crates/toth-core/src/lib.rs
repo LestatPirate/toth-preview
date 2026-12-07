@@ -18,6 +18,9 @@ pub mod package;
 pub mod recording;
 pub mod scroll;
 mod shape_ops;
+pub mod timeline;
+pub mod videoedit;
+pub mod videofx;
 pub mod zip;
 
 pub use container::{CaptureContainer, Kind};

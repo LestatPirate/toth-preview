@@ -205,3 +205,24 @@ pub fn bgra_to_nv12(bgra: &[u8], width: usize, height: usize, out: &mut Vec<u8>)
         }
     }
 }
+/// Converte uma imagem NV12 compacta (BT.709, gama limitada) em RGBA, reduzida para `out_width` × `out_height`
+/// (vizinho mais próximo). Para as miniaturas e para o GIF.
+pub fn nv12_to_rgba(nv12: &[u8], width: usize, height: usize, out_width: usize, out_height: usize) -> Vec<u8> {
+    let mut out = vec![255u8; out_width * out_height * 4];
+    let chroma = &nv12[width * height..];
+    for oy in 0..out_height {
+        let sy = oy * height / out_height;
+        for ox in 0..out_width {
+            let sx = ox * width / out_width;
+            let y = nv12[sy * width + sx] as i32 - 16;
+            let i = (sy / 2) * width + (sx / 2) * 2;
+            let (u, v) = (chroma[i] as i32 - 128, chroma[i + 1] as i32 - 128);
+            let c = 298 * y + 128;
+            let px = &mut out[(oy * out_width + ox) * 4..];
+            px[0] = ((c + 459 * v) >> 8).clamp(0, 255) as u8;
+            px[1] = ((c - 55 * u - 136 * v) >> 8).clamp(0, 255) as u8;
+            px[2] = ((c + 541 * u) >> 8).clamp(0, 255) as u8;
+        }
+    }
+    out
+}

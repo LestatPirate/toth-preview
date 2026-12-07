@@ -19,8 +19,8 @@ Os instaladores (Beta) estão em [Releases](https://github.com/LestatPirate/toth
 
 ### O que ainda falta
 
-- **Nos dois sistemas:** o editor de vídeo. Os vídeos gravados abrem, por agora, num leitor simples (ver e exportar).
-- **Só no macOS**, nesta versão: gravação de vídeo, reconhecimento de texto (capturar texto, texto da imagem, pesquisa pelo texto das capturas) e captura isolada de uma janela com sombra (a janela é recortada do ecrã). A versão para macOS é construída automaticamente e ainda não foi testada num Mac: conte com arestas por limar.
+- **No editor de vídeo (Windows):** já há a linha de tempo, cortes, quebras, mover, copiar e colar, e guardar em MP4, GIF ou só áudio. Também a velocidade (sem mudar o tom), inverter, volume e fade por linha, música importada e narração. E ainda a tela do vídeo (tamanho e rotação) e as anotações sobre o vídeo, com início, fim e «Seguir».
+- **Só no macOS**, nesta versão: gravação e edição de vídeo (os vídeos abrem num leitor simples), reconhecimento de texto (capturar texto, texto da imagem, pesquisa pelo texto das capturas) e captura isolada de uma janela com sombra (a janela é recortada do ecrã). A versão para macOS é construída automaticamente e ainda não foi testada num Mac: conte com arestas por limar.
 
 ## Desenvolver
 

@@ -9,6 +9,8 @@ import { closeLibrary, filterItems, fold, initLibrary, libraryIsOpen, openLibrar
 import { applyShortcut, closePrefs, currentSettings, initPrefs, openPrefs, prefsAreOpen, selectedIcon } from "./prefs";
 import { checkCrashAtLaunch, checkUpdates } from "./extras";
 import { initPlayer, isVideoPath, openVideo } from "./player";
+import { initVideoEditor, openVideoEditor } from "./videoeditor";
+import { annotationsPath, finishAnnotating, initAnnotate, isAnnotating, refreshOverlayDrawings, startAnnotating } from "./videoannotate";
 import { L, applyLanguage, initLanguage, locale } from "./i18n";
 import { applyIcons, setIcon, type IconName } from "./icons";
 import { alertIsOpen, cancelAlert } from "./sheet";
@@ -1757,9 +1759,11 @@ function escape(): void {
 // ---- Abrir, exportar e arranque
 
 async function openPath(path: string): Promise<void> {
-  // os vídeos abrem no leitor, por cima do editor
+  // abrir outra coisa a meio de anotar um vídeo conclui primeiro a anotação
+  if (isAnnotating() && path !== annotationsPath()) await finishAnnotating();
+  // os vídeos abrem no editor de vídeo (ou, onde ele ainda não existe, no leitor simples), por cima deste editor
   if (isVideoPath(path)) {
-    await openVideo(path);
+    if (!(await openVideoEditor(path))) await openVideo(path);
     return;
   }
   try {
@@ -2702,9 +2706,26 @@ function bindCapture(): void {
   void listen<string>("capture-created", (e) => void openPath(e.payload));
   void listen<string>("video-created", (e) => {
     void refreshStrip();
-    void openVideo(e.payload);
+    void openPath(e.payload);
   });
   initPlayer({ showError });
+  initVideoEditor({
+    showError,
+    libraryChanged: () => void refreshStrip(),
+    annotate: (video, at) => void startAnnotating(video, at),
+    redrawAnnotations: (video) => refreshOverlayDrawings(video),
+  });
+  initAnnotate({
+    openPath,
+    closeCapture,
+    loadCapture,
+    currentView: () => source?.view ?? null,
+    primary: () => primary,
+    move: async (ids, dx, dy) => {
+      await commit({ op: "move", ids, dx, dy });
+    },
+    showError,
+  });
   void listen<string>("open-path", (e) => void openPath(e.payload));
   void listen<string>("capture-error", (e) => showError(e.payload));
   void listen("show-library", () => {

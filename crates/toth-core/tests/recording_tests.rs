@@ -169,3 +169,29 @@ fn bgra_becomes_nv12_in_limited_range() {
     bgra_to_nv12(&black, 2, 2, &mut out);
     assert_eq!(out, [16, 16, 16, 16, 128, 128]);
 }
+#[test]
+fn nv12_comes_back_as_the_same_colours() {
+    use toth_core::recording::{bgra_to_nv12, nv12_to_rgba};
+    // quatro blocos de 2×2: vermelho, verde, azul e cinzento
+    let colours = [[255u8, 0, 0], [0, 255, 0], [0, 0, 255], [128, 128, 128]];
+    let mut bgra = vec![0u8; 8 * 2 * 4];
+    for y in 0..2 {
+        for x in 0..8 {
+            let [r, g, b] = colours[x / 2];
+            bgra[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4].copy_from_slice(&[b, g, r, 255]);
+        }
+    }
+    let mut nv12 = Vec::new();
+    bgra_to_nv12(&bgra, 8, 2, &mut nv12);
+    let rgba = nv12_to_rgba(&nv12, 8, 2, 8, 2);
+    for (i, colour) in colours.iter().enumerate() {
+        let px = &rgba[i * 2 * 4..i * 2 * 4 + 4];
+        for c in 0..3 {
+            assert!((px[c] as i32 - colour[c] as i32).abs() <= 4, "bloco {i}: {px:?} em vez de {colour:?}");
+        }
+        assert_eq!(px[3], 255);
+    }
+    // reduzida a metade: um píxel por bloco
+    let small = nv12_to_rgba(&nv12, 8, 2, 4, 1);
+    assert!(small[0] > 250 && small[5] > 250 && small[10] > 250);
+}

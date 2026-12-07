@@ -1169,3 +1169,359 @@ button:disabled {
   left: 3px;
   bottom: 3px;
 }
+/* ---- O editor de vídeo: ocupa a janela toda, por cima do editor de imagem */
+
+.veditor {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.ve-bar h2 {
+  margin: 0 4px 0 2px;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 30vw;
+}
+
+.ve-stage {
+  flex: 1;
+  min-height: 120px;
+  display: grid;
+  place-items: center;
+  background: #000;
+  overflow: hidden;
+}
+
+#ve-video {
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.ve-transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.ve-transport button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 7px;
+}
+
+.ve-transport button:hover,
+.ve-header button:hover,
+.ve-menu button:hover {
+  background: var(--hover);
+}
+
+#ve-time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+#ve-selection {
+  font-variant-numeric: tabular-nums;
+}
+
+.ve-timeline {
+  flex: none;
+  display: flex;
+  max-height: 46vh;
+  overflow-y: auto;
+  background: var(--surface);
+}
+
+.ve-headers {
+  flex: none;
+  width: 190px;
+  border-right: 1px solid var(--border);
+}
+
+.ve-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px 0 10px;
+}
+
+.ve-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.ve-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ve-header button {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+
+.ve-header button.off {
+  color: var(--muted);
+}
+
+#ve-canvas {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  touch-action: none;
+  cursor: default;
+}
+
+.ve-save-box {
+  position: relative;
+}
+
+.ve-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
+}
+
+.ve-menu button {
+  text-align: left;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+
+.ve-progress {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.ve-progress-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 300px;
+  padding: 16px 18px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.4);
+}
+
+.ve-progress-box p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.ve-progress-box progress {
+  width: 100%;
+}
+
+.ve-progress-box button {
+  align-self: flex-end;
+  border-color: var(--border);
+}
+/* editor de vídeo, fase 2: menus da velocidade e do áudio, vídeos dos trechos invertidos, menu de cada linha */
+
+.ve-stage {
+  position: relative;
+}
+
+.ve-extra-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.ve-menu.ve-menu-left {
+  right: auto;
+  left: 0;
+  min-width: 150px;
+}
+
+#ve-audio.recording {
+  color: #ff3b30;
+}
+
+.ve-lane-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 290px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
+}
+
+.ve-lane-menu label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ve-lane-menu label span {
+  flex: none;
+  width: 92px;
+  font-size: 12px;
+}
+
+.ve-lane-menu input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.ve-lane-menu output {
+  flex: none;
+  width: 42px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.ve-lane-menu button {
+  align-self: flex-start;
+  border-color: var(--border);
+}
+/* o vídeo original ocupa o palco inteiro, como os dos trechos invertidos (sem cortar a imagem) */
+#ve-video {
+  position: absolute;
+  inset: 0;
+  max-width: none;
+  max-height: none;
+}
+/* editor de vídeo, fase 3: a tela (o vídeo redimensionado e rodado), as anotações por cima e o modo «Anotar» */
+
+.ve-stage {
+  display: grid;
+  place-items: center;
+}
+
+.ve-frame {
+  position: relative;
+  background: #000;
+  overflow: hidden;
+}
+
+.ve-frame video,
+#ve-video,
+.ve-extra-video {
+  position: absolute;
+  inset: auto;
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+}
+
+#ve-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.ve-bar button.active {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.ve-canvas-menu label span {
+  width: 110px;
+}
+
+.ve-canvas-menu input[type="number"] {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: inherit;
+}
+
+.ve-canvas-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ve-canvas-buttons button {
+  border-color: var(--border);
+}
+
+.ve-canvas-buttons button.primary {
+  margin-left: auto;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.ve-notes-header {
+  margin-top: 4px;
+}
+
+.annotate-bar {
+  position: fixed;
+  top: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
+  white-space: nowrap;
+}
+
+.annotate-bar button {
+  border-color: var(--border);
+}
+
+.annotate-bar button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
