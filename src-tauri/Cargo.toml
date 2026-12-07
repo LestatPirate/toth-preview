@@ -1,6 +1,6 @@
 [package]
 name = "toth-preview"
-version = "0.3.0"
+version = "0.4.0"
 description = "Toth Preview: captura, anotação, gravação e edição de ecrã, 100% local (Windows e macOS)"
 authors = ["Alex Felizardo"]
 license = "MIT"
