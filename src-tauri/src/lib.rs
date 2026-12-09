@@ -9,6 +9,7 @@ mod desk;
 mod fx;
 mod lang;
 mod library;
+mod mediaserver;
 // A gravação e a edição de vídeo: cada sistema tem a sua camada (som, leitura, escrita e ecrã), com a mesma
 // interface; o gravador, a exportação e o editor são os mesmos.
 #[cfg(windows)]
@@ -89,6 +90,9 @@ struct StartupArgs {
     /// Teste: `--ocr-edit-selftest <captura> <saida.png>` torna editáveis todas as linhas de texto da captura (usar
     /// uma cópia) e grava o resultado em PNG, para se ver como fica a substituição do texto.
     ocr_edit: bool,
+    /// Teste: `--videobar-selftest <vídeo.tothvideo> <saida.txt>` abre o vídeo e carrega nos botões da barra
+    /// (reproduzir, pausar, imagem a imagem, marcar, cortar, desfazer), dizendo o que cada um fez.
+    videobar_selftest: bool,
     /// `--panel <library|prefs>`: abre a app já com esse painel à vista.
     panel: Option<String>,
 }
@@ -108,9 +112,10 @@ impl StartupArgs {
                     out.open = Some(args[i + 1].clone());
                     i += 1;
                 }
-                "--render" | "--edit-selftest" | "--ocr-edit-selftest" if i + 2 < args.len() => {
+                "--render" | "--edit-selftest" | "--ocr-edit-selftest" | "--videobar-selftest" if i + 2 < args.len() => {
                     out.selftest = args[i] != "--render";
                     out.ocr_edit = args[i] == "--ocr-edit-selftest";
+                    out.videobar_selftest = args[i] == "--videobar-selftest";
                     out.open = Some(args[i + 1].clone());
                     out.render_out = Some(args[i + 2].clone());
                     i += 2;

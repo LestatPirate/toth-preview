@@ -1,10 +1,12 @@
 // Copyright © 2026 Alex Felizardo.
 // Licença MIT: ver LICENSE. MIT License: see LICENSE.
 
-// O vídeo aberto no Toth: a imagem em cima e, por baixo, uma só linha com tudo. Reproduzir, andar imagem a imagem,
-// a barra do tempo com o cursor e as duas alças (verde: início; vermelha: fim) que marcam um trecho, cortar esse
-// trecho (fica uma marca amarela no sítio), desfazer, velocidade e volume para rever, e guardar: a imagem atual
-// como captura, um GIF, ou um vídeo novo.
+// O vídeo aberto no Toth: aparece dentro da janela do editor, no lugar da imagem, e por baixo tem um painel com a
+// barra do tempo e os comandos. Reproduzir, andar imagem a imagem, o cursor e as duas alças (verde: início;
+// vermelha: fim) que marcam um trecho, cortar esse trecho (fica uma marca amarela no sítio), desfazer, velocidade e
+// volume para rever, e guardar: a imagem atual como captura, um GIF, ou um vídeo novo.
+//
+// As alças andam coladas ao cursor até se arrastar uma delas: é aí que passa a haver um trecho marcado.
 //
 // Os cortes são os da linha de tempo do editor (`video_edit`): ficam guardados no pacote e nunca alteram o vídeo
 // original. Aqui o vídeo toca-se saltando por cima do que foi cortado.
@@ -33,7 +35,11 @@ interface Lane {
 interface VideoState {
   path: string;
   media: string;
+  /// O endereço por onde tocar o vídeo, quando não é pelo protocolo de ficheiros.
+  mediaUrl?: string | null;
   stem: string;
+  width: number;
+  height: number;
   fps: number;
   sourceSeconds: number;
   duration: number;
@@ -48,6 +54,8 @@ export interface VideoBarHost {
   libraryChanged(): void;
   /// Abre outra coisa da biblioteca (a captura feita de uma imagem do vídeo, ou o vídeo novo).
   openPath(path: string): Promise<void>;
+  /// O vídeo abriu ou fechou: a janela acerta o que mostra à volta (nome, tamanho, faixa da biblioteca).
+  changed(video: { name: string; width: number; height: number } | null): void;
 }
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -61,14 +69,20 @@ let host: VideoBarHost;
 let view: VideoState | null = null;
 /// A posição de reprodução, na linha de tempo (já sem o que foi cortado).
 let time = 0;
-/// O trecho marcado pelas alças.
+/// O trecho marcado pelas alças (só vale com `marked`; sem trecho, as alças andam coladas ao cursor).
 let start = 0;
 let end = 0;
+let marked = false;
 let playing = false;
 let reviewRate = 1;
 let busy = false;
 /// O clipe que está a tocar (índice na linha do vídeo).
 let playingClip = 0;
+/// O que os botões de reproduzir e do som estão a mostrar (para só os redesenhar quando muda).
+let shownPlaying: boolean | null = null;
+let shownMuted: boolean | null = null;
+/// (diagnóstico) O último erro que o leitor deu ao pedir-lhe para tocar.
+let lastPlayError = "";
 
 function video(): HTMLVideoElement {
   return $<HTMLVideoElement>("vb-video");
@@ -116,10 +130,10 @@ export function clock(seconds: number): string {
 }
 
 function hasSelection(): boolean {
-  return !!view && (start > 0.005 || end < view.duration - 0.005);
+  return !!view && marked && end - start >= MIN_SPAN - 1e-6;
 }
 
-/// O trecho marcado, ou `null` se as alças estão nas pontas (vale o vídeo todo).
+/// O trecho marcado, ou `null` se não há nenhum (vale o vídeo todo).
 function range(): { start: number; end: number } | null {
   return hasSelection() ? { start, end } : null;
 }
@@ -135,9 +149,11 @@ function refresh(): void {
   $("vb-time").textContent = clock(time);
   $("vb-duration").textContent = clock(view.duration);
   $("vb-head").style.left = percent(time);
-  $("vb-played").style.width = percent(time);
-  $("vb-start").style.left = percent(start);
-  $("vb-end").style.left = percent(end);
+  // (sem trecho marcado, as alças ficam de um lado e do outro do cursor)
+  $("vb-start").style.left = percent(marked ? start : time);
+  $("vb-end").style.left = percent(marked ? end : time);
+  $("vb-start").classList.toggle("free", marked);
+  $("vb-end").classList.toggle("free", marked);
   const selected = $("vb-range");
   selected.hidden = !hasSelection();
   selected.style.left = percent(start);
@@ -146,11 +162,19 @@ function refresh(): void {
   $<HTMLButtonElement>("vb-cut").disabled = busy || whole;
   $<HTMLButtonElement>("vb-undo").disabled = busy || !view.canUndo;
   $<HTMLButtonElement>("vb-redo").disabled = busy || !view.canRedo;
-  setIcon($("vb-play"), playing ? "pause" : "play");
-  $("vb-play").title = playing ? L("Pausar (Espaço)") : L("Reproduzir (Espaço)");
+  // (os ícones só se trocam quando o estado muda: redesenhá-los a cada imagem do vídeo tirava o botão debaixo do
+  // rato a meio de um clique, e o clique em «Pausar» perdia-se)
   const muted = video().muted || video().volume === 0;
-  setIcon($("vb-mute"), muted ? "speakerOff" : "speaker");
-  $("vb-mute").title = muted ? L("Som desligado: clique para ligar") : L("Som ligado: clique para desligar");
+  if (shownPlaying !== playing) {
+    shownPlaying = playing;
+    setIcon($("vb-play"), playing ? "pause" : "play");
+    $("vb-play").title = playing ? L("Pausar (Espaço)") : L("Reproduzir (Espaço)");
+  }
+  if (shownMuted !== muted) {
+    shownMuted = muted;
+    setIcon($("vb-mute"), muted ? "speakerOff" : "speaker");
+    $("vb-mute").title = muted ? L("Som desligado: clique para ligar") : L("Som ligado: clique para desligar");
+  }
 }
 
 function drawMarks(): void {
@@ -189,7 +213,13 @@ function play(on: boolean): void {
     const clip = clips()[playingClip];
     video().playbackRate = reviewRate * (clip?.rate ?? 1);
     playing = true;
-    void video().play().catch(() => undefined);
+    video()
+      .play()
+      .catch((err) => {
+        // o leitor recusou tocar: o botão volta a «reproduzir» em vez de ficar a fingir que toca
+        lastPlayError = String(err);
+        if (playing && video().paused) play(false);
+      });
     requestAnimationFrame(tick);
   } else {
     playing = false;
@@ -239,8 +269,9 @@ function step(frames: number): void {
 // ---- Marcar e cortar
 
 function resetSelection(): void {
-  start = 0;
-  end = view?.duration ?? 0;
+  marked = false;
+  start = time;
+  end = time;
 }
 
 function apply(next: VideoState, at: number): void {
@@ -307,8 +338,14 @@ function trackPointerDown(e: PointerEvent): void {
   const move = (ev: PointerEvent) => {
     if (!view) return;
     const t = timeAt(ev.clientX);
-    if (handle === "start") start = Math.min(t, end - MIN_SPAN);
-    else if (handle === "end") end = Math.max(t, start + MIN_SPAN);
+    if (handle !== "head" && !marked) {
+      // a primeira alça que se arrasta começa o trecho no sítio do cursor
+      marked = true;
+      start = time;
+      end = time;
+    }
+    if (handle === "start") start = Math.min(t, end);
+    else if (handle === "end") end = Math.max(t, start);
     start = Math.max(0, start);
     end = Math.min(view.duration, end);
     // (ao arrastar uma alça vê-se a imagem onde ela está)
@@ -319,6 +356,9 @@ function trackPointerDown(e: PointerEvent): void {
   const up = () => {
     track.classList.remove("dragging");
     showBubble(null);
+    // (um trecho mais curto do que o mínimo não conta: as alças voltam para junto do cursor)
+    if (marked && end - start < MIN_SPAN) resetSelection();
+    refresh();
     track.removeEventListener("pointermove", move);
     track.removeEventListener("pointerup", up);
     track.removeEventListener("pointercancel", up);
@@ -381,6 +421,13 @@ async function saveAs(format: "mp4" | "gif" | "file"): Promise<void> {
 
 // ---- Teclado
 
+/// Com um botão da barra focado, o Espaço também o «carrega» ao largar a tecla: como o Espaço já é reproduzir/pausar,
+/// isso desfazia logo o que a tecla tinha feito. Aqui tira-se esse segundo efeito.
+function keyUp(e: KeyboardEvent): void {
+  if (!videoBarIsOpen() || !view) return;
+  if (e.key === " " && (e.target as HTMLElement | null)?.tagName === "BUTTON") e.preventDefault();
+}
+
 function keyDown(e: KeyboardEvent): void {
   if (!videoBarIsOpen() || !view) return;
   const target = e.target as HTMLElement | null;
@@ -403,9 +450,14 @@ function keyDown(e: KeyboardEvent): void {
   else if (ctrl && key === "y") void send({ op: "redo" }, time);
   else if (key === "delete" || key === "backspace") void cut();
   else if (key === "i") {
+    // I e O marcam o início e o fim do trecho na posição do cursor
+    if (!marked) end = view.duration;
+    marked = true;
     start = Math.min(time, end - MIN_SPAN);
     refresh();
   } else if (key === "o") {
+    if (!marked) start = 0;
+    marked = true;
     end = Math.max(time, start + MIN_SPAN);
     refresh();
   } else if (key === "arrowleft") step(e.shiftKey ? -view.fps : -1);
@@ -435,6 +487,7 @@ export function closeVideoBar(): void {
   view = null;
   $("vbar").hidden = true;
   $("vb-speed-menu").hidden = true;
+  host.changed(null);
   void invoke("video_edit_close");
 }
 
@@ -451,8 +504,10 @@ export async function openVideoBar(path: string): Promise<boolean> {
   play(false);
   setBusy(false);
   $("vbar").hidden = false;
-  video().src = convertFileSrc(next.media);
+  video().src = next.mediaUrl ?? convertFileSrc(next.media);
+  time = 0;
   apply(next, 0);
+  host.changed({ name: next.stem, width: next.width, height: next.height });
   return true;
 }
 
@@ -462,7 +517,7 @@ function setReviewRate(rate: number): void {
   video().playbackRate = rate * (clip?.rate ?? 1);
   for (const item of $("vb-speed-menu").querySelectorAll<HTMLButtonElement>("button")) item.setAttribute("aria-pressed", String(Number(item.dataset.rate) === rate));
   $("vb-speed-menu").hidden = true;
-  $("vb-speed").textContent = `${String(rate).replace(".", ",")}×`;
+  $("vb-speed").textContent = `${rate.toFixed(1).replace(".", ",")}×`;
 }
 
 export function initVideoBar(h: VideoBarHost): void {
@@ -506,7 +561,7 @@ export function initVideoBar(h: VideoBarHost): void {
     item.type = "button";
     item.dataset.noL = "";
     item.dataset.rate = String(rate);
-    item.textContent = `${String(rate).replace(".", ",")}×`;
+    item.textContent = `${rate.toFixed(1).replace(".", ",")}×`;
     item.setAttribute("aria-pressed", String(rate === 1));
     item.addEventListener("click", () => setReviewRate(rate));
     $("vb-speed-menu").append(item);
@@ -516,8 +571,13 @@ export function initVideoBar(h: VideoBarHost): void {
   $("vb-track").addEventListener("pointerleave", trackLeave);
   $("vb-stage").addEventListener("click", () => play(!playing));
   window.addEventListener("keydown", keyDown, true);
+  window.addEventListener("keyup", keyUp, true);
   document.addEventListener("pointerdown", (e) => {
     if (!(e.target as HTMLElement).closest("#vb-speed, #vb-speed-menu")) $("vb-speed-menu").hidden = true;
+  });
+  // (se o leitor parar por conta própria, por exemplo ao perder o ficheiro, o botão acompanha)
+  video().addEventListener("pause", () => {
+    if (playing && !video().seeking && video().currentTime > 0 && !video().ended) window.setTimeout(() => playing && video().paused && play(false), 150);
   });
   video().addEventListener("error", () => {
     if (view) host.showError(L("Este vídeo não pôde ser reproduzido."));
@@ -525,4 +585,108 @@ export function initVideoBar(h: VideoBarHost): void {
   void listen<number>("video-export-progress", (e) => {
     $<HTMLProgressElement>("vb-progress-bar").value = e.payload;
   });
+}
+
+// ---- Autoteste: carrega nos botões como um utilizador e diz o que cada um fez
+
+export async function videoBarSelfTest(): Promise<string[]> {
+  const v = video();
+  const log: string[] = [];
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  // um clique como o de um rato: carregar e largar sobre o desenho do ícone, com um intervalo entre os dois (se o
+  // ícone for trocado a meio, o clique perde-se, como acontecia)
+  const press = async (id: string): Promise<boolean> => {
+    const button = $(id);
+    const down = button.querySelector("svg path") ?? button;
+    down.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await sleep(120);
+    if (!down.isConnected) return false;
+    down.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    down.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    return true;
+  };
+  const key = (name: string) => {
+    const target = (document.activeElement as HTMLElement | null) ?? document.body;
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+    const up = new KeyboardEvent("keyup", { key: name, bubbles: true, cancelable: true });
+    target.dispatchEvent(up);
+    // (o que o navegador faz com um botão focado quando se larga o Espaço)
+    if (name === " " && !up.defaultPrevented && target.tagName === "BUTTON") target.click();
+  };
+  const check = (what: string, ok: boolean, detail = "") => log.push(`${ok ? "certo" : "FALHOU"}: ${what}${detail ? ` (${detail})` : ""}`);
+  // Um teste não é um clique verdadeiro, e sem um gesto do utilizador o sistema recusa tocar o vídeo. Para testar a
+  // lógica da barra (o clique durante a reprodução, saltar o que foi cortado) o avanço do vídeo é simulado: a
+  // posição anda sozinha, a pedir de cada vez essa imagem ao ficheiro.
+  let ticking: number | null = null;
+  Object.defineProperty(v, "paused", { configurable: true, get: () => ticking === null });
+  v.play = () => {
+    ticking ??= window.setInterval(() => {
+      v.currentTime = Math.min(v.duration, v.currentTime + 0.05 * v.playbackRate);
+    }, 50);
+    return Promise.resolve();
+  };
+  v.pause = () => {
+    if (ticking !== null) window.clearInterval(ticking);
+    ticking = null;
+  };
+  for (let i = 0; i < 50 && v.readyState < 2; i++) await sleep(100);
+  check("o vídeo carregou", v.readyState >= 2, `estado ${v.readyState}, ${v.videoWidth}×${v.videoHeight}`);
+  let arrived = await press("vb-play");
+  await sleep(1000);
+  check("clicar em reproduzir põe o vídeo a andar", arrived && !v.paused && v.currentTime > 0.3, `tempo ${v.currentTime.toFixed(2)}${lastPlayError ? `; o leitor disse: ${lastPlayError}` : ""}; janela ${document.visibilityState}`);
+  arrived = await press("vb-play");
+  await sleep(300);
+  const stoppedAt = v.currentTime;
+  await sleep(500);
+  check("clicar em pausar a meio da reprodução para o vídeo", arrived && v.paused && Math.abs(v.currentTime - stoppedAt) < 0.05, `clique chegou: ${arrived}, tempo ${stoppedAt.toFixed(2)} → ${v.currentTime.toFixed(2)}`);
+  $("vb-play").focus();
+  key(" ");
+  await sleep(700);
+  check("Espaço com o botão focado reproduz", !v.paused);
+  key(" ");
+  await sleep(400);
+  check("Espaço outra vez pausa", v.paused);
+  let before = v.currentTime;
+  await press("vb-next");
+  await sleep(400);
+  check("imagem seguinte avança uma imagem", v.currentTime > before + 0.01 && v.currentTime < before + 0.1, `${before.toFixed(3)} → ${v.currentTime.toFixed(3)}`);
+  before = v.currentTime;
+  await press("vb-prev");
+  await sleep(400);
+  check("imagem anterior recua uma imagem", v.currentTime < before - 0.01, `${before.toFixed(3)} → ${v.currentTime.toFixed(3)}`);
+  $("vb-stage").click();
+  await sleep(600);
+  check("clicar no vídeo reproduz", !v.paused);
+  $("vb-stage").click();
+  await sleep(300);
+  check("clicar no vídeo outra vez pausa", v.paused);
+  // marcar um trecho (I e O), cortar e desfazer
+  const duration = view?.duration ?? 0;
+  setTime(1);
+  key("i");
+  setTime(2);
+  key("o");
+  await sleep(200);
+  check("I e O marcam um trecho", hasSelection() && Math.abs(start - 1) < 0.05 && Math.abs(end - 2) < 0.05, `${start.toFixed(2)} a ${end.toFixed(2)}`);
+  await press("vb-cut");
+  await sleep(600);
+  check("cortar tira o trecho e deixa a marca", Math.abs((view?.duration ?? 0) - (duration - 1)) < 0.05 && $("vb-marks").childElementCount === 1, `duração ${duration.toFixed(2)} → ${(view?.duration ?? 0).toFixed(2)}`);
+  // tocar por cima do corte: o vídeo salta o que foi cortado
+  setTime(0.7);
+  await press("vb-play");
+  await sleep(1200);
+  check("a reprodução salta o trecho cortado", !v.paused && v.currentTime > 2.2, `ficheiro em ${v.currentTime.toFixed(2)} s`);
+  await press("vb-play");
+  await sleep(300);
+  await press("vb-undo");
+  await sleep(600);
+  check("desfazer repõe o trecho", Math.abs((view?.duration ?? 0) - duration) < 0.05 && $("vb-marks").childElementCount === 0);
+  // muitos saltos seguidos (o leitor cancela pedidos ao ficheiro: era o que fechava a app)
+  for (let i = 0; i < 60; i++) {
+    setTime(((i * 37) % 100) / 100 * duration);
+    await sleep(25);
+  }
+  await sleep(500);
+  check("60 saltos seguidos sem a app fechar", true);
+  return log;
 }

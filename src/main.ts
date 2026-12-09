@@ -10,7 +10,7 @@ import { applyShortcut, closePrefs, currentSettings, initPrefs, openPrefs, prefs
 import { checkCrashAtLaunch, checkUpdates } from "./extras";
 import { initPlayer, isVideoPath, openVideo } from "./player";
 import { initVideoEditor } from "./videoeditor";
-import { initVideoBar, openVideoBar } from "./videobar";
+import { closeVideoBar, initVideoBar, openVideoBar, videoBarPath, videoBarSelfTest } from "./videobar";
 import { initPermissions, reviewPermissions } from "./permissions";
 import { annotationsPath, finishAnnotating, initAnnotate, isAnnotating, refreshOverlayDrawings, startAnnotating } from "./videoannotate";
 import { L, applyLanguage, initLanguage, locale } from "./i18n";
@@ -98,6 +98,7 @@ interface StartupArgs {
   render_out: string | null;
   selftest: boolean;
   ocr_edit: boolean;
+  videobar_selftest: boolean;
   capture_selftest: boolean;
   library_selftest: boolean;
   panel: string | null;
@@ -1804,6 +1805,8 @@ async function openPath(path: string): Promise<void> {
     if (!(await openVideoBar(path))) await openVideo(path);
     return;
   }
+  // (abrir uma captura com um vídeo à vista: o vídeo dá-lhe o lugar)
+  closeVideoBar();
   try {
     source = await loadCapture(path);
   } catch (err) {
@@ -2642,7 +2645,7 @@ function bindControls(): void {
   });
   // um Reparo acabou de ser calculado: o desenho repete-se com ele
   setEffectListener(() => window.requestAnimationFrame(redraw));
-  void initStrip({ openPath, currentPath: () => source?.view.path ?? null, closeCapture, openLibrary: () => void openLibrary(), showMenu, showError });
+  void initStrip({ openPath, currentPath: () => videoBarPath() ?? source?.view.path ?? null, closeCapture, openLibrary: () => void openLibrary(), showMenu, showError });
   applyIcons();
   // as notas dos painéis ficam num «i»: o texto aparece ao parar o rato por cima
   for (const note of document.querySelectorAll("aside.panel .note-small")) note.classList.add("tip-note");
@@ -2650,7 +2653,7 @@ function bindControls(): void {
 
   $("open").addEventListener("click", () => void pickAndOpen());
   $("prefs-button").addEventListener("click", () => void openPrefs());
-  initLibrary({ openPath, currentPath: () => source?.view.path ?? null, closeCapture, showError, showMenu });
+  initLibrary({ openPath, currentPath: () => videoBarPath() ?? source?.view.path ?? null, closeCapture, showError, showMenu });
   initPrefs({
     showError,
     languageChanged: () => {
@@ -2768,7 +2771,18 @@ function bindCapture(): void {
   });
   initPlayer({ showError });
   initPermissions(showError);
-  initVideoBar({ showError, libraryChanged: () => void refreshStrip(), openPath });
+  initVideoBar({
+    showError,
+    libraryChanged: () => void refreshStrip(),
+    openPath,
+    changed: (video) => {
+      // o vídeo ocupa o lugar da imagem: as ferramentas de imagem apagam-se, e o nome e o tamanho em baixo são os dele
+      document.body.classList.toggle("video-open", video !== null);
+      $("name").textContent = video ? video.name : (source?.view.name ?? "");
+      $("size").textContent = video ? `${video.width} × ${video.height}` : source ? `${Math.round(source.view.area.width)} × ${Math.round(source.view.area.height)}` : "";
+      void refreshStrip();
+    },
+  });
   initVideoEditor({
     showError,
     libraryChanged: () => void refreshStrip(),
@@ -3139,6 +3153,17 @@ window.addEventListener("DOMContentLoaded", async () => {
     return;
   }
   bindCapture();
+  if (args.open && args.videobar_selftest) {
+    // autoteste da barra do vídeo: o resultado sai como texto (uma linha por verificação)
+    try {
+      await openPath(args.open);
+      const lines = await videoBarSelfTest();
+      await invoke("fail_render", { message: `RESULTADO\n${lines.join("\n")}` });
+    } catch (err) {
+      await invoke("fail_render", { message: String(err) });
+    }
+    return;
+  }
   if (args.open && args.ocr_edit) {
     // autoteste do «Texto da imagem»: todas as linhas passam a texto editável e o resultado é gravado
     try {

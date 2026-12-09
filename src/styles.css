@@ -1597,134 +1597,78 @@ button:disabled {
   padding-right: 20px;
 }
 
-/* ---- O vídeo aberto: a imagem e, por baixo, uma só linha com tudo (reproduzir, tempo, cortar, guardar).
-   A linha é sempre escura, como a zona do vídeo, seja qual for o tema da app. */
+/* ---- O vídeo aberto: fica dentro da janela do editor, no lugar da imagem (a barra de cima e a faixa da biblioteca
+   continuam à vista). Por baixo do vídeo, um painel flutuante com a barra do tempo e os comandos. */
 
-#vb-video {
-  max-width: 100%;
-  max-height: 100%;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+.workspace {
+  position: relative;
 }
 
-#vb-stage {
+.vbar {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  background: var(--stage);
+}
+
+/* (com um vídeo aberto, as ferramentas de imagem ficam apagadas: não se aplicam ao vídeo) */
+body.video-open #tools,
+body.video-open #export,
+body.video-open #undo,
+body.video-open #redo,
+body.video-open .statusbar .zoom {
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+/* o vídeo ocupa o espaço todo que sobra e vê-se sempre inteiro, sem cortes */
+.vb-stage {
+  position: relative;
+  flex: 1;
+  min-height: 80px;
+  margin: 16px 16px 0;
   cursor: pointer;
 }
 
-.vb-line {
-  --vb-fg: #ececf1;
-  --vb-dim: #9a9aa6;
-  --vb-rail: #3a3a42;
-  --vb-accent: #4f8cff;
-  position: relative;
+#vb-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 8px rgba(0, 0, 0, 0.35));
+}
+
+.vb-dock {
+  flex: none;
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 16px;
-  color: var(--vb-fg);
-  background: linear-gradient(#232327, #19191c);
-  border-top: 1px solid #000;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  justify-content: center;
+  padding: 12px 16px 14px;
+}
+
+.vb-panel {
+  display: flex;
+  width: min(1040px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
   user-select: none;
   -webkit-user-select: none;
 }
 
-.vb-group {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 11px;
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.vb-line button {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 32px;
-  height: 30px;
-  padding: 0;
-  color: var(--vb-fg);
-  background: transparent;
-  border: 0;
-  border-radius: 8px;
-  transition: background-color 0.12s ease, transform 0.12s ease, opacity 0.12s ease;
-}
-
-.vb-line button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.vb-line button:active:not(:disabled) {
-  transform: scale(0.92);
-}
-
-.vb-line button:disabled {
-  opacity: 0.28;
-}
-
-.vb-line button .icon {
-  width: 18px;
-  height: 18px;
-}
-
-/* reproduzir: o botão principal, redondo e claro */
-.vb-line button.vb-play {
-  width: 38px;
-  height: 38px;
-  margin: -4px 3px;
-  color: #111114;
-  background: #fff;
-  border-radius: 50%;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
-}
-
-.vb-line button.vb-play:hover:not(:disabled) {
-  background: #fff;
-  transform: scale(1.07);
-}
-
-.vb-line button.vb-play .icon {
-  width: 17px;
-  height: 17px;
-  fill: currentColor;
-}
-
-.vb-line button.vb-text {
-  width: auto;
-  min-width: 40px;
-  padding: 0 8px;
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.vb-clock {
-  flex: none;
-  min-width: 46px;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-#vb-time {
-  text-align: right;
-  font-weight: 600;
-}
-
-#vb-duration {
-  color: var(--vb-dim);
-}
-
-/* a barra do tempo: as alças ficam por fora das pontas, por isso a calha tem margem dos dois lados */
-.vb-track {
+.vb-main {
   flex: 1;
-  min-width: 160px;
+  min-width: 0;
+  padding: 14px 18px 12px;
+}
+
+/* a barra do tempo: grossa e arredondada; as alças ficam por fora das pontas, por isso há margem dos lados */
+.vb-track {
   height: 34px;
-  padding: 0 14px;
+  padding: 0 16px;
   cursor: pointer;
   touch-action: none;
 }
@@ -1737,55 +1681,32 @@ button:disabled {
 .vb-rail::before {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 14px;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--vb-rail);
-  transition: top 0.12s ease, height 0.12s ease;
+  left: -8px;
+  right: -8px;
+  top: 10px;
+  height: 14px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--fg) 26%, var(--surface));
 }
 
-/* (ao aproximar o rato a calha engrossa um pouco, como nos leitores de vídeo) */
-.vb-track:hover .vb-rail::before,
-.vb-track:hover #vb-played {
-  top: 13px;
-  height: 8px;
-}
-
-#vb-played {
-  position: absolute;
-  left: 0;
-  top: 14px;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--vb-fg);
-  opacity: 0.75;
-  pointer-events: none;
-  transition: top 0.12s ease, height 0.12s ease;
-}
-
-/* o trecho marcado: uma faixa mais alta, entre as duas alças */
+/* o trecho marcado, entre as duas alças */
 #vb-range {
   position: absolute;
-  top: 7px;
-  height: 20px;
-  background: rgba(79, 140, 255, 0.3);
-  border-top: 2px solid var(--vb-accent);
-  border-bottom: 2px solid var(--vb-accent);
-  box-sizing: border-box;
+  top: 10px;
+  height: 14px;
+  background: color-mix(in srgb, var(--accent) 55%, var(--surface));
   pointer-events: none;
 }
 
 .vb-mark {
   position: absolute;
-  top: 9px;
+  top: 7px;
   width: 4px;
-  height: 16px;
+  height: 20px;
   margin-left: -2px;
   border-radius: 2px;
   background: #facc15;
-  box-shadow: 0 0 6px rgba(250, 204, 21, 0.6);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3);
   pointer-events: none;
 }
 
@@ -1794,77 +1715,69 @@ button:disabled {
   top: 8px;
   width: 1px;
   height: 18px;
-  background: rgba(255, 255, 255, 0.45);
+  background: color-mix(in srgb, var(--fg) 55%, transparent);
   pointer-events: none;
 }
 
-/* o cursor: um traço com uma pega redonda em cima */
+/* as alças: verde para o início (à esquerda do cursor), vermelha para o fim (à direita), cada uma com duas riscas */
+.vb-handle {
+  position: absolute;
+  top: 4px;
+  width: 15px;
+  height: 26px;
+  cursor: ew-resize;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  background-image: linear-gradient(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.45)), linear-gradient(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.45));
+  background-repeat: no-repeat;
+  background-size: 2px 12px;
+  transition: filter 0.12s ease;
+}
+
+.vb-handle:hover {
+  filter: brightness(1.12);
+}
+
+#vb-start {
+  margin-left: -26px;
+  border-radius: 5px 0 0 5px;
+  background-color: #34a853;
+  background-position: 4px 7px, 8px 7px;
+}
+
+#vb-end {
+  margin-left: 11px;
+  border-radius: 0 5px 5px 0;
+  background-color: #d93025;
+  background-position: 5px 7px, 9px 7px;
+}
+
+/* (com um trecho marcado, cada alça encosta ao seu limite em vez de dar espaço ao cursor) */
+#vb-start.free {
+  margin-left: -15px;
+}
+
+#vb-end.free {
+  margin-left: 0;
+}
+
+/* o cursor: uma pega branca com bico para baixo, entre as duas alças */
 #vb-head {
   position: absolute;
-  top: 5px;
-  width: 2px;
-  height: 24px;
-  margin-left: -1px;
-  border-radius: 1px;
-  background: #fff;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  top: 2px;
+  width: 22px;
+  height: 32px;
+  margin-left: -11px;
+  /* (a sombra vai aqui e o recorte no filho: um recorte cortava a sombra do próprio elemento) */
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
   pointer-events: none;
 }
 
 #vb-head::before {
   content: "";
   position: absolute;
-  left: -5px;
-  top: -5px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
+  inset: 0;
   background: #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
-  transition: transform 0.12s ease;
-}
-
-.vb-track:hover #vb-head::before,
-.vb-track.dragging #vb-head::before {
-  transform: scale(1.2);
-}
-
-.vb-handle {
-  position: absolute;
-  top: 5px;
-  width: 12px;
-  height: 24px;
-  cursor: ew-resize;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
-  transition: transform 0.12s ease, filter 0.12s ease;
-}
-
-/* (a risca ao meio da alça, para se perceber que se arrasta) */
-.vb-handle::after {
-  content: "";
-  position: absolute;
-  left: 5px;
-  top: 7px;
-  width: 2px;
-  height: 10px;
-  border-radius: 1px;
-  background: rgba(255, 255, 255, 0.85);
-}
-
-.vb-handle:hover {
-  filter: brightness(1.15);
-  transform: scaleY(1.12);
-}
-
-#vb-start {
-  margin-left: -12px;
-  border-radius: 6px 0 0 6px;
-  background: #22c55e;
-}
-
-#vb-end {
-  border-radius: 0 6px 6px 0;
-  background: #ef4444;
+  clip-path: polygon(0 0, 100% 0, 100% 68%, 50% 100%, 0 68%);
 }
 
 #vb-bubble {
@@ -1878,18 +1791,173 @@ button:disabled {
   white-space: nowrap;
   color: #fff;
   background: rgba(20, 20, 24, 0.95);
-  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 6px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
   pointer-events: none;
+}
+
+.vb-times {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 8px 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+
+.vb-controls {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.vb-side,
+.vb-center,
+.vb-small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vb-right {
+  justify-content: flex-end;
+}
+
+/* os botões: redondos e claros, com uma sombra leve */
+.vbar button.vb-round,
+.vbar button.vb-pill {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--surface) 88%, #fff);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  transition: transform 0.12s ease, filter 0.12s ease, opacity 0.12s ease;
+}
+
+.vbar button.vb-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  width: auto;
+  min-width: 72px;
+  padding: 0 14px;
+  border-radius: 18px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vbar button.vb-pill::after {
+  content: "";
+  display: inline-block;
+  margin-left: 8px;
+  border: 5px solid transparent;
+  border-top-color: currentColor;
+  border-bottom-width: 0;
+  vertical-align: middle;
+}
+
+.vbar button.vb-round:hover:not(:disabled),
+.vbar button.vb-pill:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: scale(1.06);
+}
+
+.vbar button.vb-round:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.vbar button:disabled {
+  opacity: 0.35;
+}
+
+.vbar button.vb-round .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.vbar button.vb-play {
+  width: 56px;
+  height: 56px;
+}
+
+.vbar button.vb-play .icon {
+  width: 26px;
+  height: 26px;
+  fill: currentColor;
+}
+
+.vb-center .icon {
+  fill: currentColor;
 }
 
 #vb-volume {
   flex: none;
-  width: 64px;
-  height: 4px;
-  margin: 0 8px 0 2px;
-  accent-color: #fff;
+  width: 70px;
+  accent-color: var(--fg);
+}
+
+/* à direita, separado por um traço: guardar o vídeo (o botão grande) e o resto */
+.vb-aside {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-left: 1px solid var(--border);
+}
+
+.vbar button.vb-big {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+}
+
+.vb-big-icon {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 46px;
+  color: #fff;
+  background: var(--accent);
+  border-radius: 10px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.vb-big-icon .icon {
+  width: 26px;
+  height: 26px;
+}
+
+.vbar button.vb-big:hover:not(:disabled) .vb-big-icon {
+  filter: brightness(1.1);
+  transform: scale(1.04);
+}
+
+.vb-small button.vb-round {
+  width: 30px;
+  height: 30px;
+}
+
+.vb-small button.vb-round .icon {
+  width: 15px;
+  height: 15px;
 }
 
 .vb-menu-box {
@@ -1897,38 +1965,53 @@ button:disabled {
   flex: none;
 }
 
-/* (a linha está no fundo da janela: o menu abre para cima) */
+/* (o painel está no fundo da janela: o menu abre para cima) */
 .vb-menu {
   position: absolute;
-  left: 50%;
-  bottom: calc(100% + 10px);
-  transform: translateX(-50%);
+  left: 0;
+  bottom: calc(100% + 8px);
   z-index: 5;
   display: flex;
   flex-direction: column;
   gap: 1px;
   padding: 4px;
-  background: #26262b;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
 }
 
 .vb-menu[hidden] {
   display: none;
 }
 
-.vb-line .vb-menu button {
-  width: 64px;
+.vb-menu button {
+  width: 72px;
   height: 28px;
-  font-size: 12px;
+  border-radius: 6px;
   font-variant-numeric: tabular-nums;
 }
 
-.vb-line .vb-menu button[aria-pressed="true"] {
-  color: #111114;
-  background: #fff;
+.vb-menu button:hover {
+  background: var(--hover);
+}
+
+.vb-menu button[aria-pressed="true"] {
+  color: #fff;
+  background: var(--accent);
   font-weight: 700;
+}
+
+/* janela estreita: o bloco da direita passa para baixo */
+@media (max-width: 900px) {
+  .vb-panel {
+    flex-direction: column;
+  }
+  .vb-aside {
+    flex-direction: row;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
 }
 
 /* ---- A lista de permissões: cada uma com o estado à vista e o botão que a resolve */

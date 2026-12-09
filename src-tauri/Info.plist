@@ -4,5 +4,11 @@
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>O Toth Preview usa o microfone só quando o liga numa gravação de vídeo ou numa narração. O som fica no seu computador.</string>
+	<!-- A janela toca os vídeos por um servidor interno em 127.0.0.1 (ver `mediaserver.rs`). -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

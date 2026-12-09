@@ -106,6 +106,8 @@ struct LaneView {
 pub struct EditorView {
     path: String,
     media: String,
+    /// O endereço por onde a janela toca o vídeo (macOS: o servidor interno; `None`: pelo protocolo de ficheiros).
+    media_url: Option<String>,
     stem: String,
     width: u32,
     height: u32,
@@ -140,6 +142,8 @@ impl EditSession {
         EditorView {
             path: self.package.to_string_lossy().into_owned(),
             media: self.media.to_string_lossy().into_owned(),
+            // (no macOS o protocolo de ficheiros do Tauri falha quando o leitor cancela um pedido: ver `mediaserver`)
+            media_url: if cfg!(target_os = "macos") { crate::mediaserver::url_for(&self.media) } else { None },
             stem: self.package.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
             width: self.width,
             height: self.height,
