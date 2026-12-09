@@ -1,8 +1,8 @@
 // Copyright © 2026 Alex Felizardo.
 // Licença MIT: ver LICENSE. MIT License: see LICENSE.
 
-//! As imagens de uma gravação de vídeo no macOS (ScreenCaptureKit): uma área de um ecrã ou uma janela, já com o
-//! cursor e sem as janelas do próprio Toth (a moldura e a barra). A mesma interface de `screenrec.rs` (Windows).
+//! As imagens de uma gravação de vídeo no macOS (ScreenCaptureKit): uma área de um ecrã ou uma janela, sem o
+//! cursor do rato e sem as janelas do próprio Toth (a moldura e a barra). A mesma interface de `screenrec.rs` (Windows).
 
 use crate::ffi::{self, ErrorSlot, Handle};
 use toth_core::audio::video_size;

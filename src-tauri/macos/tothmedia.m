@@ -25,6 +25,118 @@ void tm_free(void *pointer) { free(pointer); }
 /// Hora do relógio do sistema, em segundos: a mesma base das horas das imagens e do som capturados.
 double tm_host_seconds(void) { return CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())); }
 
+/// A zona útil (sem a Dock, esteja ela em baixo ou de lado, nem a barra de menus) do ecrã cujo canto está no ponto
+/// `(x, y)` do ambiente de trabalho: canto e tamanho em pontos, medidos a partir do canto de cima desse ecrã.
+/// 0 se não se encontrou o ecrã.
+int tm_work_area(double x, double y, double *left, double *top, double *width, double *height) {
+    @autoreleasepool {
+        NSArray<NSScreen *> *screens = NSScreen.screens;
+        if (screens.count == 0) return 0;
+        // (o AppKit mede de baixo para cima a partir do ecrã principal; o resto da app mede de cima para baixo)
+        CGFloat primary = screens.firstObject.frame.size.height;
+        for (NSScreen *screen in screens) {
+            NSRect frame = screen.frame, useful = screen.visibleFrame;
+            CGFloat screen_top = primary - (frame.origin.y + frame.size.height);
+            if (fabs(frame.origin.x - x) > 1 || fabs(screen_top - y) > 1) continue;
+            *left = useful.origin.x - frame.origin.x;
+            *top = (frame.origin.y + frame.size.height) - (useful.origin.y + useful.size.height);
+            *width = useful.size.width;
+            *height = useful.size.height;
+            return 1;
+        }
+        return 0;
+    }
+}
+
+/// Diagnóstico: abre uma janela do próprio Toth, metade branca e metade preta, por cima de tudo (como a barra de uma
+/// gravação), no retângulo dado (pontos, a contar do canto de cima do ecrã principal). Serve para confirmar que as
+/// janelas do Toth não entram no vídeo.
+void tm_test_window(double x, double y, double width, double height) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        CGFloat primary = NSScreen.screens.firstObject.frame.size.height;
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(x, primary - y - height, width, height) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        window.level = 25;
+        window.backgroundColor = NSColor.whiteColor;
+        NSView *dark = [[NSView alloc] initWithFrame:NSMakeRect(width / 2, 0, width / 2, height)];
+        dark.wantsLayer = YES;
+        dark.layer.backgroundColor = NSColor.blackColor.CGColor;
+        [window.contentView addSubview:dark];
+        [window orderFrontRegardless];
+        [window display];
+        // (deixa o sistema pôr a janela no ecrã)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.6]];
+        // (a janela fica viva até a app sair)
+        CFBridgingRetain(window);
+    }
+}
+
+/// A permissão do microfone: 0 = ainda não foi pedida, 1 = dada, 2 = recusada (ou bloqueada pelo sistema).
+int tm_microphone_status(void) {
+    switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]) {
+        case AVAuthorizationStatusAuthorized: return 1;
+        case AVAuthorizationStatusNotDetermined: return 0;
+        default: return 2;
+    }
+}
+
+/// O microfone a usar: o que tem esse identificador; sem identificador (ou se já não existe), o que o sistema tem
+/// escolhido como entrada.
+static AVCaptureDevice *microphone_device(const char *device_id) {
+    AVCaptureDevice *chosen = device_id && device_id[0] ? [AVCaptureDevice deviceWithUniqueID:@(device_id)] : nil;
+    return chosen ?: [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio];
+}
+
+/// O nome do microfone que se vai gravar (a libertar com `tm_free`); `NULL` se não há nenhum.
+char *tm_microphone_name(const char *device_id) {
+    @autoreleasepool {
+        NSString *name = microphone_device(device_id).localizedName;
+        return name ? strdup(name.UTF8String) : NULL;
+    }
+}
+
+/// Os microfones que há: uma linha por cada um, com o identificador, um TAB e o nome (a libertar com `tm_free`).
+char *tm_microphones(void) {
+    @autoreleasepool {
+        NSMutableArray<AVCaptureDeviceType> *types = [NSMutableArray arrayWithObject:AVCaptureDeviceTypeBuiltInMicrophone];
+        // (estes dois tipos só existem a partir do macOS 14: vê-se se o sistema os tem, sem depender de mais nada
+        // na ligação do programa)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+        if (&AVCaptureDeviceTypeMicrophone != NULL && &AVCaptureDeviceTypeExternal != NULL) {
+            [types addObject:AVCaptureDeviceTypeMicrophone];
+            [types addObject:AVCaptureDeviceTypeExternal];
+#pragma clang diagnostic pop
+        } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            [types addObject:AVCaptureDeviceTypeExternalUnknown];
+#pragma clang diagnostic pop
+        }
+        AVCaptureDeviceDiscoverySession *session = [AVCaptureDeviceDiscoverySession discoverySessionWithDeviceTypes:types mediaType:AVMediaTypeAudio position:AVCaptureDevicePositionUnspecified];
+        NSMutableString *out = [NSMutableString string];
+        NSMutableSet<NSString *> *seen = [NSMutableSet set];
+        for (AVCaptureDevice *device in session.devices) {
+            if ([seen containsObject:device.uniqueID]) continue;
+            [seen addObject:device.uniqueID];
+            [out appendFormat:@"%@\t%@\n", device.uniqueID, device.localizedName];
+        }
+        return strdup(out.UTF8String);
+    }
+}
+
+/// Pede a permissão do microfone (o macOS mostra o seu aviso na primeira vez) e espera pela resposta.
+int tm_microphone_request(void) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
+                             completionHandler:^(__unused BOOL granted) {
+                                 dispatch_semaphore_signal(done);
+                             }];
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_SEC)));
+    return tm_microphone_status();
+}
+
 // MARK: - Escrever
 
 @interface TMWriter : NSObject
@@ -493,13 +605,18 @@ static SCShareableContent *shareable_content(char **err) {
     return found;
 }
 
-/// Um filtro para o ecrã inteiro sem as janelas do próprio Toth (a moldura e a barra da gravação).
+/// Um filtro para o ecrã inteiro sem as janelas do próprio Toth (a moldura e a barra da gravação): pela aplicação
+/// e, se o sistema não a listar, janela a janela.
 static SCContentFilter *display_filter(SCShareableContent *content, SCDisplay *display) {
     pid_t me = getpid();
     for (SCRunningApplication *app in content.applications) {
         if (app.processID == me) return [[SCContentFilter alloc] initWithDisplay:display excludingApplications:@[ app ] exceptingWindows:@[]];
     }
-    return [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+    NSMutableArray<SCWindow *> *own = [NSMutableArray array];
+    for (SCWindow *window in content.windows) {
+        if (window.owningApplication.processID == me) [own addObject:window];
+    }
+    return [[SCContentFilter alloc] initWithDisplay:display excludingWindows:own];
 }
 
 static BOOL start_stream(SCStream *stream, char **err) {
@@ -588,7 +705,7 @@ int tm_screen_natural(uint32_t window, int width, int height, int *natural_width
 
 /// Começa a capturar: uma janela (`window` ≠ 0) ou a área (`x`, `y`, `width`, `height`, em píxeis do ecrã que contém
 /// o ponto `(screen_x, screen_y)` do ambiente de trabalho, em pontos). As imagens saem em BGRA com `out_width` ×
-/// `out_height` píxeis, já com o cursor.
+/// `out_height` píxeis, sem o cursor do rato.
 void *tm_screen_start(uint32_t window, double screen_x, double screen_y, int x, int y, int width, int height, int out_width, int out_height, int fps, char **err) {
     @autoreleasepool {
         SCShareableContent *content = shareable_content(err);
@@ -630,7 +747,8 @@ void *tm_screen_start(uint32_t window, double screen_x, double screen_y, int x, 
         configuration.pixelFormat = kCVPixelFormatType_32BGRA;
         configuration.minimumFrameInterval = CMTimeMake(1, fps);
         configuration.queueDepth = 5;
-        configuration.showsCursor = YES;
+        // (o rato não entra no vídeo: decisão do autor)
+        configuration.showsCursor = NO;
         configuration.colorSpaceName = kCGColorSpaceSRGB;
 
         TMScreen *screen = [TMScreen new];
@@ -704,9 +822,9 @@ void tm_screen_stop(void *handle) {
 }
 @end
 
-/// Começa a capturar o áudio do sistema (`microphone` = 0) ou o microfone. Cada bloco é entregue a `callback`:
+/// Começa a capturar o áudio do sistema (`microphone` = 0) ou o microfone (o de `device_id`, ou o do sistema). Cada bloco é entregue a `callback`:
 /// estéreo intercalado a 48 kHz e a hora da primeira amostra.
-void *tm_audio_start(int microphone, tm_audio_callback callback, void *context, char **err) {
+void *tm_audio_start(int microphone, const char *device_id, tm_audio_callback callback, void *context, char **err) {
     @autoreleasepool {
         TMAudio *audio = [TMAudio new];
         audio.callback = callback;
@@ -755,7 +873,7 @@ void *tm_audio_start(int microphone, tm_audio_callback callback, void *context, 
             set_err(err, @"sem permissão para o microfone");
             return NULL;
         }
-        AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio];
+        AVCaptureDevice *device = microphone_device(device_id);
         if (!device) {
             set_err(err, @"não há microfone");
             return NULL;

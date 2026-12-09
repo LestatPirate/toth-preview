@@ -6,7 +6,7 @@
 //! escritor (`RecordingSink`). Não conhece o ecrã, o microfone nem o formato do ficheiro: testa-se com fotogramas e
 //! sons sintéticos. Segue o `RecordingEngine` de `VideoRecorder.swift`.
 
-use crate::audio::{AudioChunk, AudioMixer, AudioSource, RecordingClock};
+use crate::audio::{AudioChunk, AudioMixer, AudioSource, RecordingClock, VoiceGain};
 
 /// Quem escreve o ficheiro. Os tempos são segundos de gravação (já sem as pausas).
 pub trait RecordingSink {
@@ -33,6 +33,8 @@ pub struct RecordingEngine<S: RecordingSink> {
     next_frame: [Option<i64>; 2],
     finished: bool,
     failed: Option<String>,
+    /// O ganho automático da voz do microfone (`None`: desligado, o som entra como veio).
+    voice: Option<VoiceGain>,
 }
 
 fn slot(source: AudioSource) -> usize {
@@ -44,7 +46,12 @@ fn slot(source: AudioSource) -> usize {
 
 impl<S: RecordingSink> RecordingEngine<S> {
     pub fn new(sink: S, system: bool, microphone: bool) -> Self {
-        RecordingEngine { sink, clock: RecordingClock::new(), mixer: AudioMixer::new(system, microphone), last_video: -1.0, frames_written: 0, next_frame: [None; 2], finished: false, failed: None }
+        RecordingEngine { sink, clock: RecordingClock::new(), mixer: AudioMixer::new(system, microphone), last_video: -1.0, frames_written: 0, next_frame: [None; 2], finished: false, failed: None, voice: None }
+    }
+
+    /// Liga ou desliga o ganho automático da voz do microfone (ver `VoiceGain`). Por omissão está desligado.
+    pub fn set_voice_gain(&mut self, on: bool) {
+        self.voice = on.then(VoiceGain::default);
     }
 
     pub fn pause(&mut self, now: f64) {
@@ -123,7 +130,14 @@ impl<S: RecordingSink> RecordingEngine<S> {
             }
         }
         self.next_frame[slot(source)] = Some(start + (samples.len() / AudioMixer::CHANNELS) as i64);
-        self.mixer.push(source, samples, start);
+        match (source, self.voice.as_mut()) {
+            (AudioSource::Microphone, Some(voice)) => {
+                let mut louder = samples.to_vec();
+                voice.process(&mut louder);
+                self.mixer.push(source, &louder, start);
+            }
+            _ => self.mixer.push(source, samples, start),
+        }
         self.drain(false);
     }
 

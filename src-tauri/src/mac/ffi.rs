@@ -11,6 +11,12 @@ pub type AudioCallback = extern "C" fn(context: *mut c_void, interleaved: *const
 unsafe extern "C" {
     pub fn tm_free(pointer: *mut c_void);
     pub fn tm_host_seconds() -> f64;
+    pub fn tm_microphone_status() -> i32;
+    pub fn tm_microphone_name(device_id: *const c_char) -> *mut c_char;
+    pub fn tm_microphones() -> *mut c_char;
+    pub fn tm_microphone_request() -> i32;
+    pub fn tm_test_window(x: f64, y: f64, width: f64, height: f64);
+    pub fn tm_work_area(x: f64, y: f64, left: *mut f64, top: *mut f64, width: *mut f64, height: *mut f64) -> i32;
 
     pub fn tm_writer_open(path: *const c_char, width: i32, height: i32, bitrate: i32, fps: i32, audio_bitrates: *const i32, audio_count: i32, err: *mut *mut c_char) -> *mut c_void;
     pub fn tm_writer_video(writer: *mut c_void, nv12: *const u8, seconds: f64, err: *mut *mut c_char) -> i32;
@@ -31,7 +37,7 @@ unsafe extern "C" {
     pub fn tm_screen_poll(screen: *mut c_void, out: *mut u8, out_width: i32, out_height: i32) -> i32;
     pub fn tm_screen_stop(screen: *mut c_void);
 
-    pub fn tm_audio_start(microphone: i32, callback: AudioCallback, context: *mut c_void, err: *mut *mut c_char) -> *mut c_void;
+    pub fn tm_audio_start(microphone: i32, device_id: *const c_char, callback: AudioCallback, context: *mut c_void, err: *mut *mut c_char) -> *mut c_void;
     pub fn tm_audio_stop(audio: *mut c_void);
 }
 

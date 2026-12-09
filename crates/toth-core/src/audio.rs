@@ -23,6 +23,69 @@ impl AudioSource {
     }
 }
 
+/// Ganho automático da voz: um microfone (sobretudo o de uns auriculares) entrega a voz muito mais baixa do que o
+/// som do sistema, e na mistura quase não se ouvia. Aqui a voz é levada para perto de `TARGET` (o pico), sem nunca
+/// passar do máximo.
+///
+/// - Segue-se o pico da voz (sobe logo, desce devagar: cerca de 1,5 s).
+/// - O ganho é o que leva esse pico ao alvo, entre 1× e `MAX_GAIN`. Baixa logo que a voz sobe (para não distorcer)
+///   e sobe devagar (meio segundo), para não «bombear».
+/// - Sem voz no bloco (pico abaixo de `FLOOR`) o ganho fica como estava: não se amplifica o ruído de fundo, nem
+///   o ganho dispara nas pausas entre palavras.
+/// - No fim, um limitador suave: o que passar de 0,9 é dobrado para dentro em vez de cortado.
+#[derive(Clone, Debug)]
+pub struct VoiceGain {
+    envelope: f32,
+    gain: f32,
+}
+
+impl Default for VoiceGain {
+    fn default() -> Self {
+        VoiceGain { envelope: 0.0, gain: 1.0 }
+    }
+}
+
+impl VoiceGain {
+    const TARGET: f32 = 0.5;
+    const MAX_GAIN: f32 = 6.0;
+    const FLOOR: f32 = 0.01;
+    const RELEASE_SECONDS: f32 = 1.5;
+    const RISE_SECONDS: f32 = 0.5;
+
+    /// O ganho em vigor (1 = sem alteração).
+    pub fn gain(&self) -> f32 {
+        self.gain
+    }
+
+    /// Aplica o ganho a um bloco (estéreo intercalado, 48 kHz), no próprio sítio.
+    pub fn process(&mut self, samples: &mut [f32]) {
+        let frames = samples.len() / AudioMixer::CHANNELS;
+        if frames == 0 {
+            return;
+        }
+        let seconds = frames as f32 / AudioMixer::SAMPLE_RATE as f32;
+        let peak = samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        self.envelope = peak.max(self.envelope * (-seconds / Self::RELEASE_SECONDS).exp());
+        let before = self.gain;
+        // (só se mexe no ganho com voz neste bloco: numa pausa entre palavras o pico vai descendo, e segui-lo
+        // punha o ganho no máximo mesmo antes da palavra seguinte)
+        if peak >= Self::FLOOR {
+            let wanted = (Self::TARGET / self.envelope).clamp(1.0, Self::MAX_GAIN);
+            self.gain = if wanted < self.gain { wanted } else { self.gain + (wanted - self.gain) * (seconds / Self::RISE_SECONDS).min(1.0) };
+        }
+        // (o ganho muda aos poucos ao longo do bloco, para não se ouvir um degrau)
+        let step = (self.gain - before) / frames as f32;
+        for (i, frame) in samples.chunks_exact_mut(AudioMixer::CHANNELS).enumerate() {
+            let gain = before + step * (i + 1) as f32;
+            for v in frame {
+                let x = *v * gain;
+                let size = x.abs();
+                *v = if size <= 0.9 { x } else { x.signum() * (0.9 + 0.1 * ((size - 0.9) / 0.1).tanh()) };
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct Track {
     enabled: bool,

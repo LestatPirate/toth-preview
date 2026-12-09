@@ -522,6 +522,18 @@ impl CaptureDocument {
         self.area() != before
     }
 
+    /// A meio de um gesto (se `auto_expand` estiver ligado): a área cresce para conter o que está a sair dela, mas
+    /// não encolhe, para a vista não saltar debaixo do rato. O ajuste completo faz-se quando o gesto acaba.
+    pub fn grow_area_to_content(&mut self) {
+        if !self.auto_expand {
+            return;
+        }
+        let before = self.area();
+        self.fit_area_to_content();
+        let grown = before.union(&self.area());
+        self.set_area_rounded_out(grown);
+    }
+
     /// Área = imagem original + todos os objetos visíveis («ajustar ao conteúdo»). Os efeitos (Reparo, Blur…) e o
     /// «Apagado» não contam como conteúdo: nunca fazem a área crescer. Pelo contrário: uma faixa apagada que vá de
     /// lado a lado junto a uma borda tira-se à área.

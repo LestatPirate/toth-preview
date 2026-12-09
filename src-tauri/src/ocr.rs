@@ -24,12 +24,23 @@ pub fn join(lines: &[String], single_line: bool) -> String {
 }
 
 /// Ordem de leitura: de cima para baixo e, na mesma linha, da esquerda para a direita.
+///
+/// Primeiro por altura; depois as que ficam à mesma altura da primeira de cada fila (centros a menos de 60 % da
+/// altura da mais baixa) juntam-se nessa fila e ordenam-se pela esquerda. (Comparar duas a duas «à mesma altura»
+/// não chega: A pode estar à altura de B, e B à de C, sem A estar à de C, e a ordenação não tem como acabar.)
 pub fn reading_order(lines: &mut [TextLine]) {
-    lines.sort_by(|a, b| {
-        let (ay, by) = (a.y + a.height / 2.0, b.y + b.height / 2.0);
-        let same_line = (ay - by).abs() <= a.height.min(b.height) * 0.6;
-        if same_line { a.x.total_cmp(&b.x) } else { ay.total_cmp(&by) }
-    });
+    let center = |l: &TextLine| l.y + l.height / 2.0;
+    lines.sort_by(|a, b| center(a).total_cmp(&center(b)));
+    let mut start = 0;
+    while start < lines.len() {
+        let (first_center, first_height) = (center(&lines[start]), lines[start].height);
+        let mut end = start + 1;
+        while end < lines.len() && (center(&lines[end]) - first_center).abs() <= first_height.min(lines[end].height) * 0.6 {
+            end += 1;
+        }
+        lines[start..end].sort_by(|a, b| a.x.total_cmp(&b.x));
+        start = end;
+    }
 }
 
 /// As faixas (início, altura) em que uma imagem alta é reconhecida: cada uma com `tile` de altura no máximo e

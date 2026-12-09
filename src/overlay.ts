@@ -35,6 +35,8 @@ interface OverlayInfo {
   width: number;
   height: number;
   scale: number;
+  /// A zona útil do ecrã (sem a Dock nem a barra de menus), em píxeis físicos.
+  area: { x: number; y: number; width: number; height: number };
   focus: boolean;
   windows: WindowBox[];
   script: string | null;
@@ -263,18 +265,24 @@ function drawLoupe(ctx: CanvasRenderingContext2D): void {
 }
 
 /// A barra de ações: por baixo da seleção, alinhada à direita; se não couber, por cima; se também não, por dentro.
+/// Fica sempre na zona útil do ecrã: nunca no sítio da Dock (em baixo ou de lado) nem da barra de menus.
 function placeBar(): void {
   const show = selection !== null && mode.kind === "idle";
   bar.hidden = !show;
   if (!show || !selection) return;
   const w = bar.offsetWidth;
   const h = bar.offsetHeight;
-  let x = clamp(selection.x + selection.width - w, 8, Math.max(8, viewW() - w - 8));
+  // a zona útil, em pontos desta janela
+  const k = info.scale > 0 ? info.scale : 1;
+  const left = info.area.x / k, top = info.area.y / k;
+  const right = Math.min(viewW(), (info.area.x + info.area.width) / k), bottom = Math.min(viewH(), (info.area.y + info.area.height) / k);
+  let x = clamp(selection.x + selection.width - w, left + 8, Math.max(left + 8, right - w - 8));
   let y = selection.y + selection.height + 10;
-  if (y + h > viewH() - 8) y = selection.y - h - 10;
-  if (y < 8) {
-    y = selection.y + selection.height - h - 10;
-    x = selection.x + selection.width - w - 10;
+  if (y + h > bottom - 8) y = selection.y - h - 10;
+  if (y < top + 8) {
+    // (por dentro da seleção, mas nunca fora da zona útil)
+    y = clamp(selection.y + selection.height - h - 10, top + 8, Math.max(top + 8, bottom - h - 8));
+    x = clamp(selection.x + selection.width - w - 10, left + 8, Math.max(left + 8, right - w - 8));
   }
   bar.style.left = `${x}px`;
   bar.style.top = `${y}px`;

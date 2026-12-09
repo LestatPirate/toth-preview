@@ -2,7 +2,7 @@
 // Licença MIT: ver LICENSE. MIT License: see LICENSE.
 
 //! As imagens de uma gravação de vídeo no Windows (Windows.Graphics.Capture): uma área de um ecrã ou uma janela
-//! (mesmo tapada ou movida), com o cursor. As janelas do próprio Toth não entram (estão protegidas contra captura).
+//! (mesmo tapada ou movida), sem o cursor do rato. As janelas do próprio Toth não entram (estão protegidas contra captura).
 //! No Windows 10 o sistema desenha uma moldura amarela à volta do que se grava; no Windows 11 pede-se que não.
 //!
 //! Tudo aqui tem de ser criado e usado na mesma linha de execução.
@@ -81,7 +81,8 @@ impl ScreenSource {
         let pool_size = item.Size().map_err(fail("tamanho"))?;
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt_device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, pool_size).map_err(fail("captura do sistema"))?;
         let session = pool.CreateCaptureSession(&item).map_err(fail("captura do sistema"))?;
-        let _ = session.SetIsCursorCaptureEnabled(true);
+        // (o rato não entra no vídeo: decisão do autor)
+        let _ = session.SetIsCursorCaptureEnabled(false);
         // (só existe a partir do Windows 11: no Windows 10 a moldura amarela do sistema fica)
         if ApiInformation::IsPropertyPresent(&HSTRING::from("Windows.Graphics.Capture.GraphicsCaptureSession"), &HSTRING::from("IsBorderRequired")).unwrap_or(false) {
             let _ = session.SetIsBorderRequired(false);

@@ -13,7 +13,7 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, PhysicalSize, State, WebviewUrl, WebviewWindowBuilder};
 use toth_core::scroll::{MosaicStitcher, PixelFrame, StitchResult};
 
 const FRAME_LABEL: &str = "scroll-frame";
@@ -111,19 +111,9 @@ fn emit_status(app: &AppHandle, status: &Arc<Mutex<ScrollStatus>>) {
 
 /// Onde fica a barra (canto superior esquerdo, píxeis do ecrã): centrada na região; por cima dela, a 12 pt; se
 /// não couber, por baixo; se também não, perto do topo do ecrã.
+#[cfg(test)]
 fn hud_position(rect: PixelRect, screen: (i32, i32), size: (i32, i32), scale: f64) -> (i32, i32) {
-    let px = |points: f64| (points * scale).round() as i32;
-    let x = (rect.x + rect.width / 2 - size.0 / 2).clamp(px(8.0).min((screen.0 - size.0 - px(8.0)).max(0)), (screen.0 - size.0 - px(8.0)).max(0));
-    let above = rect.y - px(12.0) - size.1;
-    let below = rect.y + rect.height + px(12.0);
-    let y = if above >= px(4.0) {
-        above
-    } else if below + size.1 <= screen.1 - px(4.0) {
-        below
-    } else {
-        px(40.0)
-    };
-    (x, y)
+    shots::bar_position(rect, PixelRect { x: 0, y: 0, width: screen.0, height: screen.1 }, size, scale)
 }
 
 /// Fotografa a região em ciclo e entrega cada captura à colagem, até mandarem parar.
@@ -201,13 +191,13 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
         .build()
         .map_err(|e| format!("não foi possível abrir a moldura da rolagem: {e}"))?;
     let _ = frame.set_ignore_cursor_events(true);
-    let _ = frame.set_position(PhysicalPosition::new(origin.0 + rect.x - pad, origin.1 + rect.y - pad));
-    let _ = frame.set_size(PhysicalSize::new((rect.width + 2 * pad) as u32, (rect.height + 2 * pad) as u32));
+    shots::place(&frame, origin, (rect.x - pad, rect.y - pad), (rect.width + 2 * pad, rect.height + 2 * pad), scale);
     let _ = frame.show();
 
     // a barra: não fica com o teclado (a janela que se rola continua com o foco) nem entra nas capturas
     let size = ((HUD_SIZE.0 * scale).round() as i32, (HUD_SIZE.1 * scale).round() as i32);
-    let (hx, hy) = hud_position(rect, (screen.0 as i32, screen.1 as i32), size, scale);
+    // (dentro da zona útil do ecrã: nunca atrás da Dock nem da barra de menus)
+    let (hx, hy) = shots::bar_position(rect, shots::work_area(origin, screen, scale), size, scale);
     let hud = WebviewWindowBuilder::new(app, HUD_LABEL, WebviewUrl::App("scrollhud.html".into()))
         .title("Toth Preview")
         .decorations(false)
@@ -219,8 +209,9 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
         .visible(false)
         .build()
         .map_err(|e| format!("não foi possível abrir a barra da rolagem: {e}"))?;
-    let _ = hud.set_position(PhysicalPosition::new(origin.0 + hx, origin.1 + hy));
-    let _ = hud.set_size(PhysicalSize::new(size.0 as u32, size.1 as u32));
+    shots::place(&hud, origin, (hx, hy), size, scale);
+    shots::raise(&frame);
+    shots::raise(&hud);
     let _ = hud.show();
 
     run.worker = Some(spawn_worker(app, &run));

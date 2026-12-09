@@ -53,15 +53,23 @@ fn the_area_follows_the_content_and_undo_restores_it() {
 }
 
 #[test]
-fn preview_changes_nothing_and_keeps_the_area() {
+fn preview_changes_nothing_and_grows_the_area_with_the_gesture() {
     let mut s = EditSession::new(CaptureDocument::new(200.0, 100.0));
     let id = s.perform(&rect_op(10.0, 10.0, 40.0, 20.0)).unwrap();
     let before = s.document().clone();
     let (shown, _) = s.preview(&op(serde_json::json!({ "op": "move", "ids": [id.to_string()], "dx": 500, "dy": 0 })));
     assert_eq!(shown.annotations()[0].shape.bounds().min_x(), 510.0);
-    assert_eq!(shown.area(), before.area()); // a vista não salta durante o gesto
+    // a área acompanha o objeto que sai dela…
+    assert_eq!(shown.area(), Rect::new(0.0, 0.0, 552.0, 100.0)); // (com a meia espessura do traço)
+    // … mas a meio do gesto não encolhe: um objeto que estava fora e volta para dentro não a faz saltar
+    let wide = s.perform(&rect_op(300.0, 10.0, 40.0, 20.0)).unwrap();
+    let grown = s.document().area();
+    assert!(grown.width > 340.0);
+    let (back, _) = s.preview(&op(serde_json::json!({ "op": "move", "ids": [wide.to_string()], "dx": -200, "dy": 0 })));
+    assert_eq!(back.area(), grown);
+    s.undo();
     assert_eq!(s.document(), &before);
-    assert!(!s.can_redo());
+    assert!(s.can_redo());
 }
 
 #[test]

@@ -49,6 +49,85 @@ pub fn trace(step: &str) {
     }
 }
 
+/// A zona útil de um ecrã, em píxeis desse ecrã: sem a Dock (em baixo ou de lado) nem a barra de menus do macOS,
+/// onde uma barra nossa ficava tapada. `origin`: o canto do ecrã no ambiente de trabalho; `screen`: o seu tamanho
+/// em píxeis. Nos outros sistemas (e se o ecrã não se encontrar) é o ecrã todo.
+pub fn work_area(origin: (i32, i32), screen: (u32, u32), scale: f64) -> PixelRect {
+    let whole = PixelRect { x: 0, y: 0, width: screen.0 as i32, height: screen.1 as i32 };
+    #[cfg(target_os = "macos")]
+    {
+        let (mut left, mut top, mut width, mut height) = (0f64, 0f64, 0f64, 0f64);
+        // SAFETY: os destinos vivem durante a chamada.
+        if unsafe { crate::ffi::tm_work_area(origin.0 as f64, origin.1 as f64, &mut left, &mut top, &mut width, &mut height) } == 1 && width > 0.0 && height > 0.0 {
+            let px = |points: f64| (points * scale).round() as i32;
+            return PixelRect { x: px(left).clamp(0, whole.width), y: px(top).clamp(0, whole.height), width: px(width).min(whole.width), height: px(height).min(whole.height) };
+        }
+    }
+    let _ = (origin, scale);
+    whole
+}
+
+/// Onde fica uma barra flutuante (canto superior esquerdo, píxeis do ecrã): centrada na área escolhida; por cima
+/// dela, a 12 pt; se não couber, por baixo; se também não, perto do topo. Sempre dentro de `area` (a zona útil).
+pub fn bar_position(rect: PixelRect, area: PixelRect, size: (i32, i32), scale: f64) -> (i32, i32) {
+    let px = |points: f64| (points * scale).round() as i32;
+    let right = (area.x + area.width - size.0 - px(8.0)).max(area.x);
+    let x = (rect.x + rect.width / 2 - size.0 / 2).clamp((area.x + px(8.0)).min(right), right);
+    let above = rect.y - px(12.0) - size.1;
+    let below = rect.y + rect.height + px(12.0);
+    let y = if above >= area.y + px(4.0) {
+        above
+    } else if below + size.1 <= area.y + area.height - px(4.0) {
+        below
+    } else {
+        area.y + px(40.0)
+    };
+    (x, y)
+}
+
+/// Põe uma janela nossa no ecrã que começa em `origin`: canto em `at` e tamanho `size`, em píxeis desse ecrã. No Mac
+/// o ambiente de trabalho mede-se em pontos (e `origin` já vem em pontos): converte-se com a escala do ecrã.
+pub fn place(window: &WebviewWindow, origin: (i32, i32), at: (i32, i32), size: (i32, i32), scale: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = window.set_size(tauri::LogicalSize::new(size.0 as f64 / scale, size.1 as f64 / scale));
+        let _ = window.set_position(tauri::LogicalPosition::new(origin.0 as f64 + at.0 as f64 / scale, origin.1 as f64 + at.1 as f64 / scale));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = scale;
+        let _ = window.set_position(PhysicalPosition::new(origin.0 + at.0, origin.1 + at.1));
+        let _ = window.set_size(tauri::PhysicalSize::new(size.0 as u32, size.1 as u32));
+    }
+}
+
+/// macOS: põe uma janela nossa (a barra ou a moldura de uma gravação) por cima da Dock e da barra de menus, para
+/// nunca ficar tapada por elas. Nos outros sistemas «sempre por cima» já chega.
+pub fn raise(window: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if let Ok(ptr) = target.ns_window() {
+                // SAFETY: na linha principal; o ponteiro é a NSWindow desta janela, viva enquanto `target` existir.
+                let ns: &objc2_app_kit::NSWindow = unsafe { &*ptr.cast() };
+                // (logo acima da barra de menus, que está no 24, e da Dock, no 20)
+                ns.setLevel(25);
+            }
+        });
+    }
+    let _ = window;
+}
+
+/// O atalho global do Esc: fica ligado enquanto houver alguma coisa nossa à espera que se possa cancelar (a seleção,
+/// ou a barra de uma gravação que ainda não começou), mesmo que outra aplicação tenha o teclado.
+pub fn watch_escape(app: &AppHandle, on: bool) {
+    if app.state::<AppState>().startup.testing() {
+        return;
+    }
+    let _ = if on { app.global_shortcut().register(escape_shortcut()) } else { app.global_shortcut().unregister(escape_shortcut()) };
+}
+
 fn escape_shortcut() -> Shortcut {
     Shortcut::new(None, Code::Escape)
 }
@@ -69,7 +148,12 @@ pub fn shortcut_plugin() -> tauri::plugin::TauriPlugin<Wry> {
             }
             // só há dois atalhos registados: Esc (durante a seleção) e o de captura
             if shortcut == &escape_shortcut() {
-                cancel(app);
+                // (a seleção, se estiver aberta; senão a gravação de vídeo que ainda não começou)
+                if app.state::<AppState>().capture.lock().unwrap().is_some() {
+                    cancel(app);
+                } else {
+                    crate::videocap::escape(app);
+                }
             } else {
                 begin(app.clone(), "region".into(), None);
             }
@@ -393,6 +477,8 @@ pub struct OverlayInfo {
     width: u32,
     height: u32,
     scale: f64,
+    /// A zona útil deste ecrã (sem a Dock nem a barra de menus), em píxeis físicos: a barra de ações fica lá dentro.
+    area: PixelRect,
     /// Este é o ecrã onde estava o rato.
     focus: bool,
     /// Janelas neste ecrã, da frente para trás.
@@ -412,6 +498,7 @@ pub fn overlay_info(window: WebviewWindow, state: State<AppState>) -> Result<Ove
         width: m.width(),
         height: m.height(),
         scale: m.scale,
+        area: work_area((m.x, m.y), (m.width(), m.height()), m.scale),
         focus: index == run.focus,
         windows: run.frozen.windows_on(index),
         script: if index == run.focus { run.script.clone() } else { None },
@@ -597,4 +684,34 @@ pub fn capture_text(rect: PixelRect, window: WebviewWindow, app: AppHandle, stat
 #[tauri::command]
 pub fn capture_cancel(app: AppHandle) {
     cancel(&app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floating_bars_stay_inside_the_useful_part_of_the_screen() {
+        let rect = |y: i32, height: i32| PixelRect { x: 800, y, width: 400, height };
+        let size = (336, 52);
+        // ecrã de 2000×1200 com a barra de menus em cima (30) e a Dock em baixo (70): zona útil de 30 a 1130
+        let bottom = PixelRect { x: 0, y: 30, width: 2000, height: 1100 };
+        assert_eq!(bar_position(rect(300, 400), bottom, size, 1.0), (832, 300 - 12 - 52), "por cima");
+        assert_eq!(bar_position(rect(40, 400), bottom, size, 1.0), (832, 40 + 400 + 12), "sem espaço em cima (a barra de menus conta): por baixo");
+        assert_eq!(bar_position(rect(40, 1060), bottom, size, 1.0), (832, 30 + 40), "a área vai até à Dock: perto do topo da zona útil, nunca atrás dela");
+        // a Dock à esquerda (80 de largura): a barra não entra por baixo dela
+        let left = PixelRect { x: 80, y: 30, width: 1920, height: 1170 };
+        assert_eq!(bar_position(PixelRect { x: 0, y: 300, width: 100, height: 300 }, left, size, 1.0).0, 88);
+        // e à direita
+        let right = PixelRect { x: 0, y: 30, width: 1920, height: 1170 };
+        assert_eq!(bar_position(PixelRect { x: 1900, y: 300, width: 100, height: 300 }, right, size, 1.0).0, 1920 - 336 - 8);
+    }
+
+    #[test]
+    fn the_useful_area_of_this_screen_is_inside_it() {
+        // (no Mac lê a Dock e a barra de menus do ecrã principal; nos outros sistemas é o ecrã todo)
+        let area = work_area((0, 0), (100_000, 100_000), 1.0);
+        eprintln!("zona útil do ecrã principal: {area:?}");
+        assert!(area.x >= 0 && area.y >= 0 && area.width > 0 && area.height > 0);
+    }
 }

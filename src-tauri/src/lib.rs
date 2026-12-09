@@ -503,6 +503,15 @@ pub fn run() {
     #[cfg(video)]
     if args.len() >= 3 && args[0] == "--record-test" {
         let seconds: f64 = args[2].parse().unwrap_or(3.0);
+        // `janela` (macOS): abre uma janela do próprio Toth dentro da área gravada (metade branca, metade preta) e
+        // diz no fim se ela ficou no vídeo. Não pode ficar: a barra e a moldura da gravação são janelas do Toth.
+        #[cfg(target_os = "macos")]
+        let own_window = args.get(3).is_some_and(|a| a == "janela");
+        #[cfg(target_os = "macos")]
+        if own_window {
+            // SAFETY: na linha principal, antes de a app arrancar.
+            unsafe { ffi::tm_test_window(300.0, 250.0, 300.0, 150.0) };
+        }
         let target = screenrec::Target::Region { screen_x: 0, screen_y: 0, x: 100, y: 100, width: 801, height: 601 };
         let outcome = recorder::Recorder::start(target, args[1].clone().into(), true, args.get(3).is_some_and(|a| a == "mic")).and_then(|(rec, problems)| {
             problems.iter().for_each(|(source, e)| println!("sem {source:?}: {e}"));
@@ -514,7 +523,30 @@ pub fn run() {
         match outcome.and_then(|end| mp4::probe(std::path::Path::new(&args[1])).map(|info| (end, info))) {
             Ok((end, info)) => {
                 println!("gravado {end:.2} s; ficheiro: {info:?}");
+                // o volume mais alto de cada faixa de áudio do ficheiro (0–255): mistura, sistema, microfone
+                let peaks: Vec<u8> = (0..info.audio_tracks).map(|t| mediaread::audio_peaks(std::path::Path::new(&args[1]), t, 10).map(|p| p.0.into_iter().max().unwrap_or(0)).unwrap_or(0)).collect();
+                println!("volume máximo em cada faixa do ficheiro: {peaks:?}");
                 // (um fotograma a preto e branco ao lado, para se ver o que ficou gravado)
+                #[cfg(target_os = "macos")]
+                if own_window {
+                    if let Ok((w, _, luma)) = mp4::luma_frame(std::path::Path::new(&args[1]), end / 2.0) {
+                        // a janela está em (300, 250), com 300×150 pontos; a área gravada começa em (100, 100) píxeis
+                        let scale = info.width as f64 / 800.0;
+                        let mean = |x0: f64, x1: f64| {
+                            let (mut sum, mut n) = (0u64, 0u64);
+                            for y in ((170.0 * scale) as u32)..((280.0 * scale) as u32) {
+                                for x in ((x0 * scale) as u32)..((x1 * scale) as u32) {
+                                    sum += luma[(y * w + x) as usize] as u64;
+                                    n += 1;
+                                }
+                            }
+                            sum / n.max(1)
+                        };
+                        let (white, black) = (mean(215.0, 335.0), mean(365.0, 485.0));
+                        println!("zona da janela do Toth no vídeo: lado claro {white}, lado escuro {black} (se ela entrasse seria ~235 e ~16)");
+                        println!("{}", if white > 215 && black < 40 { "ERRO: a janela do Toth ficou no vídeo" } else { "a janela do Toth não entrou no vídeo" });
+                    }
+                }
                 if let Ok((w, h, luma)) = mp4::luma_frame(std::path::Path::new(&args[1]), end / 2.0) {
                     let _ = image::GrayImage::from_raw(w, h, luma).map(|i| i.save(format!("{}.png", args[1])));
                 }
@@ -600,6 +632,29 @@ pub fn run() {
                 shots::register_capture_shortcut(app.handle());
             }
             appicon::apply(app.handle());
+            // Diagnóstico: com `TOTH_VIDEO_TESTE=<segundos>` a app faz sozinha o caminho de uma gravação de vídeo
+            // (abre a barra sobre um canto do ecrã principal, «Gravar», espera, «Parar») e guarda o vídeo na
+            // biblioteca (usar com `--library <pasta>`). Serve para testar a gravação tal como o utilizador a faz.
+            #[cfg(video)]
+            if let Some(seconds) = std::env::var("TOTH_VIDEO_TESTE").ok().and_then(|v| v.parse::<f64>().ok()) {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let wait = |s: f64| std::thread::sleep(std::time::Duration::from_secs_f64(s));
+                    wait(2.0);
+                    let rect = capture::PixelRect { x: 100, y: 100, width: 800, height: 600 };
+                    if let Err(e) = videocap::start(&handle, (0, 0), (1920, 1080), rect, None, 1.0, false) {
+                        eprintln!("teste de vídeo: {e}");
+                        return;
+                    }
+                    wait(1.5);
+                    videocap::video_record(handle.clone());
+                    wait(seconds + 1.0);
+                    eprintln!("teste de vídeo: estado antes de parar: {:?}", handle.state::<AppState>().video.lock().unwrap().as_ref().map(|r| r.status_text()));
+                    videocap::video_stop(handle.clone());
+                    wait(4.0);
+                    handle.exit(0);
+                });
+            }
             Ok(())
         })
         .on_window_event(move |window, event| {
@@ -635,6 +690,9 @@ pub fn run() {
             videocap::video_record,
             videocap::video_pause,
             videocap::video_toggle,
+            videocap::video_microphones,
+            videocap::video_microphone_menu,
+            videocap::video_microphone_select,
             videocap::video_stop,
             videocap::video_cancel,
             videocap::video_open,
@@ -713,6 +771,8 @@ pub fn run() {
             permission::screen_permission_request,
             permission::screen_permission_reset,
             permission::app_relaunch,
+            permission::permissions,
+            permission::permission_request,
             app_info,
             startup_args,
             open_capture,

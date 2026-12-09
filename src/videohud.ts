@@ -14,6 +14,8 @@ interface VideoStatus {
   seconds: number;
   system: boolean;
   microphone: boolean;
+  /// O microfone que o sistema tem escolhido (o que se grava).
+  microphoneName: string | null;
   message: string | null;
   detail: string | null;
 }
@@ -42,14 +44,57 @@ function show(s: VideoStatus): void {
   system.classList.toggle("off", !s.system);
   setIcon(system, s.system ? "speaker" : "speakerOff");
   const microphone = $<HTMLButtonElement>("microphone");
-  microphone.title = s.microphone ? L("Microfone: ligado") : L("Microfone: desligado");
+  microphone.title = (s.microphone ? L("Microfone: ligado") : L("Microfone: desligado")) + (s.microphoneName ? ` (${s.microphoneName})` : "");
   microphone.classList.toggle("off", !s.microphone);
   setIcon(microphone, s.microphone ? "mic" : "micOff");
+  $("level").classList.toggle("off", !s.microphone);
   const busy = s.phase === "finishing";
   for (const id of ["pause", "stop", "system", "microphone", "cancel"]) $<HTMLButtonElement>(id).disabled = busy;
   const message = $("message");
   message.hidden = !s.message;
   message.textContent = s.message ? L(s.message) + (s.detail ? ` (${s.detail})` : "") : "";
+}
+
+interface Microphone {
+  id: string;
+  name: string;
+  selected: boolean;
+}
+
+/// O medidor: a altura segue o volume (em raiz, para os sons baixos também se verem).
+function showLevel(level: number): void {
+  const fill = $("level-fill");
+  fill.style.height = `${Math.round(Math.min(1, Math.sqrt(Math.max(0, level))) * 100)}%`;
+  // (quase no máximo: âmbar, a avisar que está perto de distorcer)
+  fill.style.background = level > 0.9 ? "#f59e0b" : "#22c55e";
+}
+
+/// Abre ou fecha a lista de microfones (a barra cresce para a mostrar).
+async function toggleMicrophones(open: boolean): Promise<void> {
+  const list = $("mic-list");
+  if (!open) {
+    list.hidden = true;
+    await invoke("video_microphone_menu", { rows: 0 });
+    return;
+  }
+  const microphones = await invoke<Microphone[]>("video_microphones");
+  list.replaceChildren(
+    ...microphones.map((m) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.setAttribute("role", "menuitemradio");
+      item.setAttribute("aria-checked", String(m.selected));
+      item.textContent = m.name;
+      item.title = m.name;
+      item.addEventListener("click", () => {
+        list.hidden = true;
+        void invoke("video_microphone_select", { id: m.id });
+      });
+      return item;
+    }),
+  );
+  await invoke("video_microphone_menu", { rows: microphones.length });
+  list.hidden = false;
 }
 
 async function start(): Promise<void> {
@@ -63,6 +108,10 @@ async function start(): Promise<void> {
   $("cancel").addEventListener("click", () => void invoke("video_cancel"));
   $("system").addEventListener("click", () => void invoke("video_toggle", { source: "system" }));
   $("microphone").addEventListener("click", () => void invoke("video_toggle", { source: "microphone" }));
+  await listen<number>("video-level", (e) => showLevel(e.payload));
+  // (a escolha do microfone só aparece onde o sistema a permite)
+  $("mics").hidden = (await invoke<Microphone[]>("video_microphones").catch(() => [])).length === 0;
+  $("mics").addEventListener("click", () => void toggleMicrophones($("mic-list").hidden !== false));
   window.addEventListener("contextmenu", (e) => e.preventDefault());
 }
 

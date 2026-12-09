@@ -182,3 +182,39 @@ fn video_size_is_even_and_fits_h264() {
     assert_eq!(video_bitrate(1920, 1080), 12_441_600);
     assert_eq!(video_bitrate(4096, 2304), 56_623_104);
 }
+
+#[test]
+fn voice_gain_lifts_a_quiet_voice_and_never_clips() {
+    use toth_core::audio::VoiceGain;
+    let tone = |amp: f32, blocks: usize| -> Vec<Vec<f32>> { (0..blocks).map(|b| (0..960).flat_map(|n| [(((b * 960 + n) as f32) * 0.05).sin() * amp; 2]).collect()).collect() };
+    let peak = |block: &[f32]| block.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    // uma voz baixa (pico 0,1) durante 3 s: acaba perto do alvo (0,5)
+    let mut voice = VoiceGain::default();
+    let mut last = 0.0;
+    for mut block in tone(0.1, 150) {
+        voice.process(&mut block);
+        last = peak(&block);
+    }
+    assert!((0.42..=0.58).contains(&last), "voz baixa levada para perto de 0,5: {last}");
+    assert!((voice.gain() - 5.0).abs() < 0.6, "ganho {}", voice.gain());
+    // silêncio a seguir: fica silêncio e o ganho não dispara
+    let held = voice.gain();
+    for _ in 0..200 {
+        let mut silent = vec![0.0f32; 1920];
+        voice.process(&mut silent);
+        assert!(silent.iter().all(|v| *v == 0.0));
+    }
+    assert!(voice.gain() <= held + 1e-3, "em silêncio o ganho não sobe");
+    // de repente uma voz alta (0,8): o ganho baixa logo e nada passa de 1
+    for mut block in tone(0.8, 50) {
+        voice.process(&mut block);
+        assert!(peak(&block) <= 1.0);
+    }
+    assert!(voice.gain() < 1.05, "voz alta: sem ganho ({})", voice.gain());
+    // uma voz que já vem a bom volume não é alterada
+    let mut plain = VoiceGain::default();
+    let mut block = tone(0.6, 1).remove(0);
+    let original = block.clone();
+    plain.process(&mut block);
+    assert_eq!(block, original);
+}

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 #[cfg(not(target_os = "macos"))]
-use tauri::{PhysicalPosition, PhysicalSize};
+use tauri::PhysicalSize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 const FRAME_LABEL: &str = "video-frame";
@@ -23,8 +23,11 @@ const HUD_LABEL: &str = "video-hud";
 /// Espessura da moldura, em pontos: fica logo por fora da área, nunca entra na gravação.
 const FRAME_BORDER: f64 = 3.0;
 /// Tamanho da barra, em pontos; mais alta quando tem um aviso para mostrar.
-const HUD_SIZE: (f64, f64) = (336.0, 52.0);
-const HUD_MESSAGE_HEIGHT: f64 = 112.0;
+const HUD_SIZE: (f64, f64) = (384.0, 52.0);
+/// Quanto a barra cresce para mostrar um aviso, e por cada microfone da lista (mais uma margem).
+const HUD_MESSAGE_EXTRA: f64 = 60.0;
+const HUD_MENU_ROW: f64 = 30.0;
+const HUD_MENU_MARGIN: f64 = 10.0;
 pub const PACKAGE_EXTENSION: &str = "tothvideo";
 /// Nome do vídeo dentro do pacote (a extensão é a do ficheiro original).
 pub const INNER_NAME: &str = "video";
@@ -90,6 +93,8 @@ pub struct VideoStatus {
     seconds: f64,
     system: bool,
     microphone: bool,
+    /// O nome do microfone que o sistema tem escolhido (o que se grava), onde se consegue saber.
+    microphone_name: Option<String>,
     /// Um aviso para mostrar na barra (por exemplo, o microfone não ligou).
     message: Option<String>,
     /// O erro técnico que deu origem ao aviso (mostra-se a seguir, entre parênteses).
@@ -108,8 +113,22 @@ pub struct VideoRun {
     restore_main: bool,
     temp: PathBuf,
     ticking: Arc<AtomicBool>,
+    /// Quantos microfones a lista aberta na barra está a mostrar (0: fechada).
+    menu_rows: usize,
+    /// O volume do microfone enquanto não se grava (de 0 a 1, em bits de `f32`): para o medidor da barra.
+    level: Arc<std::sync::atomic::AtomicU32>,
+    /// A escuta do microfone antes de gravar, só para o medidor.
+    #[cfg(video)]
+    monitor: Option<crate::audiorec::AudioCapture>,
     #[cfg(video)]
     recorder: Option<crate::recorder::Recorder>,
+}
+
+impl VideoRun {
+    /// (diagnóstico) O estado da gravação por extenso.
+    pub fn status_text(&self) -> String {
+        format!("{:?}", self.status.lock().unwrap())
+    }
 }
 
 /// O vídeo de dentro de um pacote (`None` se não o tiver).
@@ -151,59 +170,35 @@ fn emit_status(app: &AppHandle, status: &Arc<Mutex<VideoStatus>>) {
     let _ = app.emit_to(HUD_LABEL, "video-status", status.lock().unwrap().clone());
 }
 
-fn resize_hud(app: &AppHandle, scale: f64, with_message: bool) {
+/// Acerta a altura da barra ao que ela mostra: a linha dos botões, o aviso (se houver) e a lista de microfones.
+fn layout_hud(app: &AppHandle, run: &VideoRun) {
+    let with_message = run.status.lock().unwrap().message.is_some();
+    let menu = if run.menu_rows > 0 { run.menu_rows as f64 * HUD_MENU_ROW + HUD_MENU_MARGIN } else { 0.0 };
+    let height = HUD_SIZE.1 + if with_message { HUD_MESSAGE_EXTRA } else { 0.0 } + menu;
     if let Some(hud) = app.get_webview_window(HUD_LABEL) {
-        let height = if with_message { HUD_MESSAGE_HEIGHT } else { HUD_SIZE.1 };
         #[cfg(target_os = "macos")]
-        let _ = (scale, hud.set_size(tauri::LogicalSize::new(HUD_SIZE.0, height)));
+        let _ = hud.set_size(tauri::LogicalSize::new(HUD_SIZE.0, height));
         #[cfg(not(target_os = "macos"))]
-        let _ = hud.set_size(PhysicalSize::new((HUD_SIZE.0 * scale).round() as u32, (height * scale).round() as u32));
-    }
-}
-
-/// Põe uma janela nossa no ecrã que começa em `origin`: canto em `at` e tamanho `size`, em píxeis desse ecrã. No Mac
-/// o ambiente de trabalho mede-se em pontos (e `origin` já vem em pontos): converte-se com a escala do ecrã.
-fn place(window: &tauri::WebviewWindow, origin: (i32, i32), at: (i32, i32), size: (i32, i32), scale: f64) {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = window.set_size(tauri::LogicalSize::new(size.0 as f64 / scale, size.1 as f64 / scale));
-        let _ = window.set_position(tauri::LogicalPosition::new(origin.0 as f64 + at.0 as f64 / scale, origin.1 as f64 + at.1 as f64 / scale));
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = scale;
-        let _ = window.set_position(PhysicalPosition::new(origin.0 + at.0, origin.1 + at.1));
-        let _ = window.set_size(PhysicalSize::new(size.0 as u32, size.1 as u32));
+        let _ = hud.set_size(PhysicalSize::new((HUD_SIZE.0 * run.scale).round() as u32, (height * run.scale).round() as u32));
     }
 }
 
 /// Mostra (ou tira) um aviso na barra: o texto e, se houver, o erro técnico.
 fn set_message(app: &AppHandle, run: &VideoRun, message: Option<(String, String)>) {
-    resize_hud(app, run.scale, message.is_some());
     {
         let mut s = run.status.lock().unwrap();
         s.detail = message.as_ref().map(|m| m.1.clone()).filter(|d| !d.is_empty());
         s.message = message.map(|m| m.0);
     }
+    layout_hud(app, run);
     emit_status(app, &run.status);
 }
 
 /// Onde fica a barra (canto superior esquerdo, píxeis do ecrã): centrada na área; por cima dela, a 12 pt; se não
 /// couber, por baixo; se também não, perto do topo do ecrã.
+#[cfg(test)]
 fn hud_position(rect: PixelRect, screen: (i32, i32), size: (i32, i32), scale: f64) -> (i32, i32) {
-    let px = |points: f64| (points * scale).round() as i32;
-    let right = (screen.0 - size.0 - px(8.0)).max(0);
-    let x = (rect.x + rect.width / 2 - size.0 / 2).clamp(px(8.0).min(right), right);
-    let above = rect.y - px(12.0) - size.1;
-    let below = rect.y + rect.height + px(12.0);
-    let y = if above >= px(4.0) {
-        above
-    } else if below + size.1 <= screen.1 - px(4.0) {
-        below
-    } else {
-        px(40.0)
-    };
-    (x, y)
+    shots::bar_position(rect, PixelRect { x: 0, y: 0, width: screen.0, height: screen.1 }, size, scale)
 }
 
 /// Abre a moldura e a barra sobre a área escolhida: `rect` em píxeis físicos do ecrã que começa em `origin` e mede
@@ -215,9 +210,11 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
     let state = app.state::<AppState>();
     let (system, microphone) = {
         let s = state.settings.lock().unwrap();
+        #[cfg(target_os = "macos")]
+        crate::audiorec::set_microphone(s.video_microphone_id.clone());
         (s.video_system_audio, s.video_microphone)
     };
-    let status = Arc::new(Mutex::new(VideoStatus { system, microphone, ..VideoStatus::default() }));
+    let status = Arc::new(Mutex::new(VideoStatus { system, microphone, microphone_name: microphone_name(), ..VideoStatus::default() }));
     let temp = std::env::temp_dir().join(format!("toth-gravacao-{}-{}.mp4", std::process::id(), chrono::Local::now().format("%H%M%S%3f")));
 
     // (só para testes da versão de desenvolvimento: com TOTH_HUD_VISIVEL a moldura e a barra deixam-se capturar)
@@ -238,12 +235,13 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
         .build()
         .map_err(|e| format!("não foi possível abrir a moldura da gravação: {e}"))?;
     let _ = frame.set_ignore_cursor_events(true);
-    place(&frame, origin, (rect.x - pad, rect.y - pad), (rect.width + 2 * pad, rect.height + 2 * pad), scale);
+    shots::place(&frame, origin, (rect.x - pad, rect.y - pad), (rect.width + 2 * pad, rect.height + 2 * pad), scale);
     let _ = frame.show();
 
     // a barra: nunca fica com o teclado (a janela que se grava continua ativa) nem entra na gravação
     let size = ((HUD_SIZE.0 * scale).round() as i32, (HUD_SIZE.1 * scale).round() as i32);
-    let (hx, hy) = hud_position(rect, (screen.0 as i32, screen.1 as i32), size, scale);
+    // (dentro da zona útil do ecrã: nunca atrás da Dock, esteja ela em baixo ou de lado, nem da barra de menus)
+    let (hx, hy) = shots::bar_position(rect, shots::work_area(origin, screen, scale), size, scale);
     let hud = WebviewWindowBuilder::new(app, HUD_LABEL, WebviewUrl::App("videohud.html".into()))
         .title("Toth Preview")
         .decorations(false)
@@ -256,7 +254,9 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
         .visible(false)
         .build()
         .map_err(|e| format!("não foi possível abrir a barra da gravação: {e}"))?;
-    place(&hud, origin, (hx, hy), size, scale);
+    shots::place(&hud, origin, (hx, hy), size, scale);
+    shots::raise(&frame);
+    shots::raise(&hud);
     let _ = hud.show();
 
     *state.video.lock().unwrap() = Some(VideoRun {
@@ -268,14 +268,45 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
         restore_main,
         temp,
         ticking: Arc::new(AtomicBool::new(false)),
+        menu_rows: 0,
+        level: Arc::new(std::sync::atomic::AtomicU32::new(0)),
+        #[cfg(video)]
+        monitor: None,
         #[cfg(video)]
         recorder: None,
+    });
+    // enquanto a gravação não começa, Esc desiste dela
+    shots::watch_escape(app, true);
+    // o medidor do microfone: escuta-o já (se estiver ligado) e manda o volume à barra várias vezes por segundo
+    listen_to_microphone(app);
+    let meter = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            let state = meter.state::<AppState>();
+            let level = {
+                let guard = state.video.lock().unwrap();
+                let Some(run) = guard.as_ref() else { return };
+                #[cfg(video)]
+                let recording = run.recorder.as_ref().map(|r| r.progress().microphone_level);
+                #[cfg(not(video))]
+                let recording: Option<f32> = None;
+                recording.unwrap_or_else(|| {
+                    // (o que a escuta deixou, a descer devagar entre blocos)
+                    let now = f32::from_bits(run.level.load(Ordering::Relaxed));
+                    run.level.store((now * 0.8).to_bits(), Ordering::Relaxed);
+                    now
+                })
+            };
+            let _ = meter.emit_to(HUD_LABEL, "video-level", level);
+        }
     });
     Ok(())
 }
 
 /// Fecha a sessão: tira a moldura e a barra.
 fn end(app: &AppHandle) -> Option<VideoRun> {
+    shots::watch_escape(app, false);
     let run = app.state::<AppState>().video.lock().unwrap().take()?;
     run.ticking.store(false, Ordering::SeqCst);
     for label in [FRAME_LABEL, HUD_LABEL] {
@@ -304,6 +335,151 @@ fn save_audio_choice(app: &AppHandle, system: bool, microphone: bool) {
 fn microphone_denied(error: &str) -> (String, String) {
     ("O microfone não ligou. Confirme que há um microfone e que o Windows deixa as aplicações usá-lo (Definições › Privacidade e segurança › Microfone). O vídeo grava sem microfone.".into(), error.to_string())
 }
+
+/// O microfone que se vai gravar: o escolhido na barra, ou o que o sistema tem como entrada.
+fn microphone_name() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return crate::audiorec::microphone_name();
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+/// Liga (ou desliga, se o microfone não está ligado ou já se está a gravar) a escuta do microfone que alimenta o
+/// medidor da barra antes de gravar. Abrir um microfone pode demorar (uns auriculares sem fios mudam de modo): faz-se
+/// numa linha de execução à parte, para a barra não ficar presa.
+fn listen_to_microphone(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let state = app.state::<AppState>();
+            let (wanted, level) = {
+                let mut guard = state.video.lock().unwrap();
+                let Some(run) = guard.as_mut() else { return };
+                run.monitor = None;
+                let s = run.status.lock().unwrap();
+                (s.microphone && s.phase == Phase::Ready, run.level.clone())
+            };
+            level.store(0, Ordering::Relaxed);
+            // (só com a permissão já dada: o pedido ao utilizador faz-se pela lista de permissões ou ao gravar)
+            // SAFETY: função do sistema sem argumentos, que só lê o estado da permissão.
+            if !wanted || unsafe { crate::ffi::tm_microphone_status() } != 1 {
+                return;
+            }
+            let heard = level.clone();
+            let Ok(capture) = crate::audiorec::start(toth_core::audio::AudioSource::Microphone, move |samples, _| {
+                let peak = samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+                if peak > f32::from_bits(heard.load(Ordering::Relaxed)) {
+                    heard.store(peak.to_bits(), Ordering::Relaxed);
+                }
+            }) else {
+                return;
+            };
+            let mut guard = state.video.lock().unwrap();
+            // (entretanto pode ter-se começado a gravar, ou fechado a barra: aí a escuta já não serve)
+            if let Some(run) = guard.as_mut() {
+                let still = {
+                    let s = run.status.lock().unwrap();
+                    s.microphone && s.phase == Phase::Ready
+                };
+                if still {
+                    run.monitor = Some(capture);
+                }
+            }
+        });
+    }
+    let _ = app;
+}
+
+/// Um microfone da lista da barra.
+#[derive(Serialize)]
+pub struct MicrophoneView {
+    id: String,
+    name: String,
+    selected: bool,
+}
+
+/// Os microfones que há (para a lista da barra), com o que está em uso marcado. Vazia onde não se pode escolher.
+#[tauri::command]
+pub fn video_microphones(state: State<AppState>) -> Vec<MicrophoneView> {
+    #[cfg(target_os = "macos")]
+    {
+        let chosen = state.settings.lock().unwrap().video_microphone_id.clone();
+        let current = microphone_name();
+        let list = crate::audiorec::microphones();
+        // (marca-se o escolhido; sem escolha, ou se o escolhido já não existe, o que o sistema está a usar)
+        let by_id = chosen.as_ref().is_some_and(|id| list.iter().any(|m| &m.0 == id));
+        return list.into_iter().map(|(id, name)| MicrophoneView { selected: if by_id { chosen.as_deref() == Some(id.as_str()) } else { current.as_deref() == Some(name.as_str()) }, id, name }).collect();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = state;
+        Vec::new()
+    }
+}
+
+/// Abre ou fecha a lista de microfones da barra (que cresce para a mostrar).
+#[tauri::command]
+pub fn video_microphone_menu(rows: usize, app: AppHandle, state: State<AppState>) {
+    let mut guard = state.video.lock().unwrap();
+    if let Some(run) = guard.as_mut() {
+        run.menu_rows = rows.min(12);
+        layout_hud(&app, run);
+    }
+}
+
+/// Escolhe o microfone a gravar (fica guardado para as gravações seguintes) e liga-o. A meio de uma gravação a
+/// troca faz-se logo.
+#[tauri::command]
+pub fn video_microphone_select(id: String, app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        crate::audiorec::set_microphone(Some(id.clone()));
+        let (system_on, recording) = {
+            let mut guard = state.video.lock().unwrap();
+            let Some(run) = guard.as_mut() else { return };
+            run.menu_rows = 0;
+            let mut message = None;
+            if let Some(recorder) = run.recorder.as_mut() {
+                // (desliga e volta a ligar: a fonte passa a ser o microfone novo)
+                let _ = recorder.set_enabled(toth_core::audio::AudioSource::Microphone, false);
+                if let Err(error) = recorder.set_enabled(toth_core::audio::AudioSource::Microphone, true) {
+                    message = Some(microphone_denied(&error));
+                }
+            }
+            let system_on = {
+                let mut s = run.status.lock().unwrap();
+                s.microphone = message.is_none();
+                s.microphone_name = microphone_name();
+                s.system
+            };
+            set_message(&app, run, message);
+            (system_on, run.recorder.is_some())
+        };
+        {
+            let snapshot = {
+                let mut s = state.settings.lock().unwrap();
+                s.video_microphone_id = Some(id);
+                s.video_system_audio = system_on;
+                s.video_microphone = true;
+                s.clone()
+            };
+            if let Ok(path) = crate::desk::settings_path(&app) {
+                let _ = snapshot.save(&path);
+            }
+        }
+        if !recording {
+            listen_to_microphone(&app);
+        }
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = (id, app);
+}
+
+/// O aviso de um microfone que está ligado mas não dá som nenhum.
+#[cfg(video)]
+const MICROPHONE_SILENT: &str = "O microfone não está a dar som. Se o portátil está fechado, o microfone interno fica desligado: escolha outro microfone nas definições de som do sistema.";
 
 #[cfg(video)]
 fn system_audio_failed(error: &str) -> (String, String) {
@@ -345,13 +521,19 @@ pub fn video_record(app: AppHandle) {
             Some(id) => Target::Window { id },
             None => Target::Region { screen_x: run.origin.0, screen_y: run.origin.1, x: run.rect.x as u32, y: run.rect.y as u32, width: run.rect.width as u32, height: run.rect.height as u32 },
         };
+        // (a escuta do medidor dá lugar ao gravador, que passa a dar o volume)
+        run.monitor = None;
         match Recorder::start(target, run.temp.clone(), system, microphone) {
             Ok((recorder, problems)) => {
                 run.recorder = Some(recorder);
                 let mut message = None;
                 {
+                    // (a gravar, o Esc volta a ser da aplicação que se está a gravar)
+                    shots::watch_escape(&app, false);
                     let mut s = run.status.lock().unwrap();
                     s.phase = Phase::Recording;
+                    // (o microfone escolhido pode ter mudado desde que a barra abriu: uns auriculares que se ligaram)
+                    s.microphone_name = microphone_name();
                     for (source, error) in problems {
                         match source {
                             AudioSource::System => {
@@ -370,6 +552,7 @@ pub fn video_record(app: AppHandle) {
                 run.ticking.store(true, Ordering::SeqCst);
                 let (ticking, app2) = (run.ticking.clone(), app.clone());
                 std::thread::spawn(move || {
+                    let mut warned = false;
                     while ticking.load(Ordering::SeqCst) {
                         std::thread::sleep(std::time::Duration::from_millis(250));
                         let state = app2.state::<AppState>();
@@ -378,6 +561,14 @@ pub fn video_record(app: AppHandle) {
                             let Some(run) = guard.as_ref() else { return };
                             let Some(recorder) = run.recorder.as_ref() else { return };
                             let progress = recorder.progress();
+                            // o microfone está ligado mas só dá silêncio absoluto: avisa-se uma vez (o caso típico é
+                            // um portátil fechado, em que o sistema desliga o microfone interno)
+                            let microphone_on = run.status.lock().unwrap().microphone;
+                            if !warned && microphone_on && progress.seconds > 3.0 && progress.peaks[1] == 0.0 {
+                                warned = true;
+                                // (com o nome do microfone que está a ser usado, para se ver se é o esperado)
+                                set_message(&app2, run, Some((MICROPHONE_SILENT.into(), microphone_name().unwrap_or_default())));
+                            }
                             run.status.lock().unwrap().seconds = progress.seconds;
                             emit_status(&app2, &run.status);
                             progress.failure
@@ -457,6 +648,10 @@ pub fn video_toggle(source: String, app: AppHandle, state: State<AppState>) {
     set_message(&app, run, message);
     drop(guard);
     save_audio_choice(&app, system_on, microphone_on);
+    // (antes de gravar, o medidor acompanha: escuta o microfone quando ele se liga, larga-o quando se desliga)
+    if microphone {
+        listen_to_microphone(&app);
+    }
 }
 
 /// «Parar»: fecha o ficheiro, guarda-o num pacote na pasta das capturas e abre-o no Toth.
@@ -498,6 +693,14 @@ pub fn video_stop(app: AppHandle) {
             Err(message) => app.emit_to("main", "capture-error", message),
         };
     });
+}
+
+/// Esc: desiste da gravação se ela ainda não começou (a meio de gravar não faz nada: para-se pela barra).
+pub fn escape(app: &AppHandle) {
+    let ready = app.state::<AppState>().video.lock().unwrap().as_ref().is_some_and(|run| run.status.lock().unwrap().phase == Phase::Ready);
+    if ready {
+        video_cancel(app.clone());
+    }
 }
 
 #[tauri::command]

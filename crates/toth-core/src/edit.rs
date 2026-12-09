@@ -508,10 +508,12 @@ impl EditSession {
     }
 
     /// O documento como ficaria com a operação, sem a aplicar (para mostrar um gesto enquanto decorre).
-    /// A área não se ajusta: a vista fica parada debaixo do rato até o gesto acabar.
+    /// A área acompanha o gesto: cresce logo para conter o que se arrasta para fora dela (mas só encolhe quando o
+    /// gesto acaba).
     pub fn preview(&self, op: &EditOp) -> (CaptureDocument, Vec<Uuid>) {
         let mut doc = self.doc.clone();
         let created = apply(&mut doc, op);
+        doc.grow_area_to_content();
         (doc, created)
     }
 

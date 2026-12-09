@@ -11,6 +11,7 @@ import { checkCrashAtLaunch, checkUpdates } from "./extras";
 import { initPlayer, isVideoPath, openVideo } from "./player";
 import { initVideoEditor } from "./videoeditor";
 import { initVideoBar, openVideoBar } from "./videobar";
+import { initPermissions, reviewPermissions } from "./permissions";
 import { annotationsPath, finishAnnotating, initAnnotate, isAnnotating, refreshOverlayDrawings, startAnnotating } from "./videoannotate";
 import { L, applyLanguage, initLanguage, locale } from "./i18n";
 import { applyIcons, setIcon, type IconName } from "./icons";
@@ -345,7 +346,20 @@ function pruneSelection(): void {
 
 function applyEditorView(result: EditorView, committed: boolean): void {
   if (!source) return;
+  // quando a área muda (cresce a acompanhar um gesto, ou ajusta-se no fim), o que já estava desenhado fica no
+  // mesmo sítio do ecrã: anota-se onde está um ponto do documento e, depois de redesenhar, a vista desloca-se
+  // para ele voltar lá. Sem isto a imagem fugia debaixo do rato a meio de arrastar.
+  const before = source.view.area;
+  const moved = before.x !== result.view.area.x || before.y !== result.view.area.y || before.width !== result.view.area.width || before.height !== result.view.area.height;
+  const anchor = moved && !shownRect ? canvas.getBoundingClientRect() : null;
   source.view = result.view;
+  if (anchor) {
+    redraw();
+    const dpr = window.devicePixelRatio || 1;
+    const now = canvas.getBoundingClientRect();
+    stage.scrollLeft += now.left + ((before.x - result.view.area.x) * scale) / dpr - anchor.left;
+    stage.scrollTop += now.top + ((before.y - result.view.area.y) * scale) / dpr - anchor.top;
+  }
   if (committed) {
     undoDepth = result.undoDepth;
     // a Tela volta a enquadrar tudo depois de cada alteração (nunca a meio de um gesto)
@@ -856,13 +870,31 @@ async function onPointerDown(e: PointerEvent): Promise<void> {
     return;
   }
 
+  // Com uma ferramenta de desenho, clicar no objeto que está selecionado (o que se acabou de criar) ou noutro do
+  // mesmo tipo da ferramenta não cria outro por cima: seleciona-o (as propriedades aparecem à direita) e pode-se
+  // arrastá-lo. Só se cria um objeto novo ao clicar fora. Alt desenha por cima.
+  if (!e.altKey) {
+    const hit = await invoke<string | null>("hit_test", { point: p, tolerance: screenToDoc(4) });
+    const kind = hit ? unpack(itemById(hit)!.annotation.shape).kind : null;
+    const sameKind = kind !== null && (kind === tool || (tool === "text" && (kind === "textBox" || kind === "text")));
+    if (hit && (selected.has(hit) || sameKind)) {
+      if (!(selected.size === 1 && selected.has(hit))) select(hit);
+      if (pointerIsDown) drag = { kind: "move", ids: [hit], start: p, box: selectionBox(source.view, selected) };
+      return;
+    }
+  }
+
   if (tool === "step") {
     const result = await commit({ op: "addStep", center: p, radius: defaultStepRadius(), style: toolStyle("step") });
     if (result?.created) select(result.created);
     return;
   }
   select(null);
-  drag = { kind: "draw", start: p };
+  if (pointerIsDown) drag = { kind: "draw", start: p };
+  else if (tool === "text" || tool === "callout") {
+    // (o botão já foi largado enquanto se perguntava ao núcleo: foi um clique, que cria a caixa de tamanho padrão)
+    await beginTextEdit({ add: { op: "add", shape: tool === "callout" ? calloutPlaced(p, null) : defaultTextBox(p), style: toolStyle(tool) } });
+  }
 }
 
 function onPointerMove(e: PointerEvent): void {
@@ -1308,14 +1340,16 @@ function refreshSidePanels(): void {
   const kind = item ? unpack(item.annotation.shape).kind : null;
   const none = selected.size === 0;
 
-  // disposição: alinhar, distribuir, agrupar
+  // disposição: alinhar e distribuir os objetos selecionados uns pelos outros, e agrupar. Só com vários objetos:
+  // pôr um objeto sozinho em relação à área de trabalho não faz falta nas anotações (decisão do autor)
   const many = selected.size > 1;
-  $("arrange").hidden = none || !source;
-  $("arrange-title").textContent = many ? L("Disposição") : L("Disposição (à área de trabalho)");
+  const grouped = !!source?.view.items.some((i) => selected.has(i.annotation.id) && i.annotation.group);
+  $("arrange").hidden = !source || !(many || grouped);
   $("arrange-hint").hidden = !many;
+  for (const id of ["align-left", "align-top", "distribute-h"]) $(id).parentElement!.hidden = !many;
   for (const id of ["distribute-h", "distribute-v"]) $<HTMLButtonElement>(id).disabled = selected.size < 3;
   $<HTMLButtonElement>("group").disabled = !many;
-  $<HTMLButtonElement>("ungroup").disabled = !source?.view.items.some((i) => selected.has(i.annotation.id) && i.annotation.group);
+  $<HTMLButtonElement>("ungroup").disabled = !grouped;
 
   // carimbo: com um carimbo selecionado, ou com a ferramenta e nada selecionado
   const stampShown = !!source && (kind === "stamp" || (none && tool === "stamp"));
@@ -2236,8 +2270,9 @@ async function editSelfTest(path: string): Promise<void> {
   );
   await until("a linha passou a caixa de Texto em edição", () => items().length === linesBefore + 2 && !textEditor.hidden && textEditor.value === line.text);
   const made = items().slice(-2);
-  if (unpack(made[0].annotation.shape).kind !== "patch" || unpack(made[1].annotation.shape).kind !== "textBox" || !made[0].annotation.group || made[0].annotation.group !== made[1].annotation.group) {
-    throw new Error("falhou: a linha editável devia ser um Reparo e uma caixa de Texto no mesmo grupo");
+  // (o original é tapado com uma imagem da mesma zona sem as letras)
+  if (unpack(made[0].annotation.shape).kind !== "image" || unpack(made[1].annotation.shape).kind !== "textBox" || !made[0].annotation.group || made[0].annotation.group !== made[1].annotation.group) {
+    throw new Error("falhou: a linha editável devia ser uma imagem a tapar o original e uma caixa de Texto no mesmo grupo");
   }
   if (!(made[1].fontSize! >= 6) || (tool as Tool) !== "select") throw new Error("falhou: tamanho da letra adivinhado ou ferramenta");
   textEditor.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -2732,6 +2767,7 @@ function bindCapture(): void {
     void openPath(e.payload);
   });
   initPlayer({ showError });
+  initPermissions(showError);
   initVideoBar({ showError, libraryChanged: () => void refreshStrip(), openPath });
   initVideoEditor({
     showError,
@@ -2752,7 +2788,8 @@ function bindCapture(): void {
   });
   void listen<string>("open-path", (e) => void openPath(e.payload));
   void listen<string>("capture-error", (e) => showError(e.payload));
-  void listen("screen-permission", () => void showPermissionGuide());
+  // (tentou-se capturar sem a permissão: mostra-se a lista, falte o que faltar)
+  void listen("screen-permission", () => void reviewPermissions(true));
   void listen("show-library", () => {
     closePrefs();
     void openLibrary();
@@ -3074,30 +3111,6 @@ async function captureSelfTest(): Promise<void> {
   await invoke("finish_render", png);
 }
 
-/// macOS: o guia da permissão «Gravação de ecrã» (como no Toth para Mac). Aparece ao abrir a app e ao tentar capturar
-/// enquanto a permissão faltar.
-async function showPermissionGuide(): Promise<void> {
-  if (alertIsOpen()) return;
-  const fail = (err: unknown) => showError(String(err));
-  await showSheet({
-    title: L("O Toth precisa da permissão «Gravação de ecrã»"),
-    text: L(
-      "1. Carregue em «Autorizar…»: abrem-se as Definições do Sistema, em Privacidade e segurança › Gravação de ecrã e áudio do sistema.\n2. Ligue o «Toth Preview» na lista.\n3. Carregue em «Reiniciar o Toth»: a permissão só passa a valer quando a app volta a abrir (fechar a janela não chega, porque o Toth continua na barra de menus).\n\nSe o Toth já está ligado na lista e mesmo assim continua a pedir (acontece depois de instalar uma versão nova), carregue em «Repor a permissão» e autorize de novo.",
-    ),
-    buttons: [
-      { id: "grant", label: L("Autorizar…"), primary: true, stays: true },
-      { id: "reset", label: L("Repor a permissão"), stays: true },
-      { id: "relaunch", label: L("Reiniciar o Toth"), stays: true },
-      { id: "later", label: L("Mais tarde"), cancel: true },
-    ],
-    onStay: (id) => {
-      if (id === "grant") void invoke("screen_permission_request").catch(fail);
-      if (id === "reset") void invoke("screen_permission_reset").then(() => invoke("screen_permission_request")).catch(fail);
-      if (id === "relaunch") void invoke("app_relaunch").catch(fail);
-    },
-  });
-}
-
 /// Depois de mudar o idioma a janela recarrega-se: aqui fica o que reabrir.
 const REOPEN_KEY = "toth.reopen";
 
@@ -3167,7 +3180,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     return;
   }
   void invoke<{ shortcutShown: string }>("get_settings").then((v) => showCaptureShortcut(v.shortcutShown)).catch(() => undefined);
-  if (!(await invoke<boolean>("screen_permission").catch(() => true))) void showPermissionGuide();
+  // ao abrir revêem-se as permissões: a lista só aparece se faltar alguma
+  void reviewPermissions();
   // como no Mac: um relatório de falha por ver aos 3 s, e a verificação diária de atualizações aos 4 s
   window.setTimeout(() => void checkCrashAtLaunch(), 3000);
   window.setTimeout(() => void checkUpdates(false), 4000);

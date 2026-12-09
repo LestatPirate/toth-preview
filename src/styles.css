@@ -1930,3 +1930,122 @@ button:disabled {
   background: #fff;
   font-weight: 700;
 }
+
+/* ---- A lista de permissões: cada uma com o estado à vista e o botão que a resolve */
+
+.perms-panel {
+  width: min(560px, 100vw - 40px);
+}
+
+.perms-intro {
+  margin: 14px 18px 4px;
+  color: var(--muted);
+}
+
+.perms-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 18px 4px;
+}
+
+.perms-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.perms-row:first-child {
+  border-top: 0;
+}
+
+/* a marca: um visto verde quando está feita, um círculo âmbar quando falta, cinzento quando foi recusada */
+.perms-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid #f59e0b;
+  color: #fff;
+}
+
+.perms-done .perms-mark {
+  border-color: #16a34a;
+  background: #16a34a;
+}
+
+.perms-off .perms-mark {
+  border-color: var(--border);
+}
+
+.perms-mark .icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 3;
+}
+
+.perms-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.perms-tag {
+  margin-left: 8px;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.perms-why,
+.perms-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.perms-state {
+  font-size: 12px;
+  font-weight: 600;
+  color: #b45309;
+}
+
+.perms-done .perms-state {
+  color: #16a34a;
+}
+
+.perms-off .perms-state {
+  color: var(--muted);
+}
+
+.perms-actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.perms-actions button.primary {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.perms-actions button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.1);
+}
+
+.perms-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 18px 14px;
+}

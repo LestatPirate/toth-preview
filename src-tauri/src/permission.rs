@@ -46,6 +46,58 @@ pub fn screen_permission() -> bool {
     granted()
 }
 
+/// Uma permissão do sistema de que o Toth precisa, como a lista de permissões a mostra.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionView {
+    /// `screen` ou `microphone`.
+    id: &'static str,
+    /// `granted` (dada), `ask` (ainda não foi pedida) ou `denied` (recusada: só se muda nas Definições).
+    state: &'static str,
+    /// Sem ela a app não faz o essencial (capturar). As outras são para funções à parte (gravar a voz).
+    required: bool,
+}
+
+/// As permissões de que o Toth precisa neste sistema e o estado de cada uma. Onde não há permissões a pedir (o
+/// Windows), a lista vem vazia e a app não mostra nada.
+#[tauri::command]
+pub fn permissions() -> Vec<PermissionView> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: função do sistema sem argumentos, que só lê o estado da permissão.
+        let microphone = match unsafe { crate::ffi::tm_microphone_status() } {
+            1 => "granted",
+            0 => "ask",
+            _ => "denied",
+        };
+        // (a gravação de ecrã não tem «ainda não pedida»: ou está ligada nas Definições, ou não está)
+        vec![PermissionView { id: "screen", state: if granted() { "granted" } else { "denied" }, required: true }, PermissionView { id: "microphone", state: microphone, required: false }]
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Vec::new()
+    }
+}
+
+/// Pede uma permissão: o macOS mostra o seu aviso se ainda a pode pedir; se já foi recusada (ou é a gravação de
+/// ecrã, que só se liga lá), abre a página certa das Definições.
+#[tauri::command(async)]
+pub fn permission_request(id: String) {
+    #[cfg(target_os = "macos")]
+    match id.as_str() {
+        "microphone" => {
+            // SAFETY: funções do sistema sem argumentos; o pedido espera pela resposta do utilizador.
+            if unsafe { crate::ffi::tm_microphone_status() } == 0 {
+                unsafe { crate::ffi::tm_microphone_request() };
+            } else {
+                let _ = std::process::Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone").spawn();
+            }
+        }
+        _ => screen_permission_request(),
+    }
+    let _ = id;
+}
+
 /// Pede a permissão ao macOS (que mostra o seu aviso na primeira vez) e abre já a lista das Definições.
 #[tauri::command]
 pub fn screen_permission_request() {

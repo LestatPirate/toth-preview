@@ -149,6 +149,8 @@ pub struct Settings {
     pub video_system_audio: bool,
     /// Gravar o microfone nos vídeos.
     pub video_microphone: bool,
+    /// O microfone escolhido para os vídeos (o identificador que o sistema lhe dá); `None`: o do sistema.
+    pub video_microphone_id: Option<String>,
 }
 
 impl Default for Settings {
@@ -165,6 +167,7 @@ impl Default for Settings {
             strip_hidden: Vec::new(),
             video_system_audio: true,
             video_microphone: false,
+            video_microphone_id: None,
         }
     }
 }
