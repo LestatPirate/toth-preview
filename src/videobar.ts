@@ -3,7 +3,7 @@
 
 // O vídeo aberto no Toth: aparece dentro da janela do editor, no lugar da imagem, e por baixo tem um painel com a
 // barra do tempo e os comandos. Reproduzir, andar imagem a imagem, o cursor e as duas alças (verde: início;
-// vermelha: fim) que marcam um trecho, cortar esse trecho (fica uma marca amarela no sítio), desfazer, velocidade e
+// âmbar: fim) que marcam um trecho, cortar esse trecho (fica uma marca vermelha no sítio), desfazer, velocidade e
 // volume para rever, e guardar: a imagem atual como captura, um GIF, ou um vídeo novo.
 //
 // As alças andam coladas ao cursor até se arrastar uma delas: é aí que passa a haver um trecho marcado.
@@ -81,6 +81,8 @@ let playingClip = 0;
 /// O que os botões de reproduzir e do som estão a mostrar (para só os redesenhar quando muda).
 let shownPlaying: boolean | null = null;
 let shownMuted: boolean | null = null;
+/// A largura da barra do tempo, em píxeis (guardada para não a medir a cada movimento do rato).
+let railWidth = 0;
 /// (diagnóstico) O último erro que o leitor deu ao pedir-lhe para tocar.
 let lastPlayError = "";
 
@@ -148,16 +150,19 @@ function refresh(): void {
   if (!view) return;
   $("vb-time").textContent = clock(time);
   $("vb-duration").textContent = clock(view.duration);
-  $("vb-head").style.left = percent(time);
-  // (sem trecho marcado, as alças ficam de um lado e do outro do cursor)
-  $("vb-start").style.left = percent(marked ? start : time);
-  $("vb-end").style.left = percent(marked ? end : time);
-  $("vb-start").classList.toggle("free", marked);
-  $("vb-end").classList.toggle("free", marked);
+  // as três peças põem-se com um deslocamento em píxeis (sem trecho marcado, as alças acompanham o cursor)
+  const rail = railWidth || $("vb-rail").clientWidth;
+  const at = (t: number) => (view && view.duration > 0 ? Math.round((t / view.duration) * rail * 10) / 10 : 0);
+  const [headX, startX, endX] = [at(time), at(marked ? start : time), at(marked ? end : time)];
+  $("vb-head").style.transform = `translateX(${headX}px)`;
+  $("vb-start").style.transform = `translateX(${startX}px)`;
+  $("vb-end").style.transform = `translateX(${endX}px)`;
   const selected = $("vb-range");
   selected.hidden = !hasSelection();
-  selected.style.left = percent(start);
-  selected.style.width = percent(end - start);
+  // (vai de uma alça à outra: 9 px para cada lado dos instantes, que é onde as alças estão)
+  selected.style.transform = `translateX(${startX - 9}px)`;
+  selected.style.width = `${Math.max(0, endX - startX) + 18}px`;
+  placeMenu();
   const whole = !hasSelection() || end - start >= view.duration - 0.005;
   $<HTMLButtonElement>("vb-cut").disabled = busy || whole;
   $<HTMLButtonElement>("vb-undo").disabled = busy || !view.canUndo;
@@ -175,6 +180,22 @@ function refresh(): void {
     setIcon($("vb-mute"), muted ? "speakerOff" : "speaker");
     $("vb-mute").title = muted ? L("Som desligado: clique para ligar") : L("Som ligado: clique para desligar");
   }
+}
+
+/// O menu do trecho marcado (Cancelar · Guardar como novo vídeo · Eliminar): aparece logo por cima do trecho, com
+/// o bico a apontar para o meio dele, e nunca sai para fora da barra. Enquanto se arrasta fica escondido.
+function placeMenu(): void {
+  const menu = $("vb-pop");
+  const show = hasSelection() && !busy && !$("vb-track").classList.contains("dragging");
+  menu.hidden = !show;
+  if (!show || !view) return;
+  const rail = $("vb-rail").clientWidth;
+  const middle = (((start + end) / 2) / view.duration) * rail;
+  const half = menu.offsetWidth / 2;
+  const center = Math.min(Math.max(middle, half - 12), Math.max(half - 12, rail - half + 12));
+  menu.style.left = `${center}px`;
+  menu.style.setProperty("--arrow", `${Math.min(Math.max(middle - center, -half + 16), half - 16)}px`);
+  $<HTMLButtonElement>("vb-pop-cut").disabled = end - start >= view.duration - 0.005;
 }
 
 function drawMarks(): void {
@@ -200,9 +221,25 @@ function setTime(t: number): void {
     playingClip = clipIndexAt(list, time);
     const clip = list[playingClip];
     const target = sourceTime(clip, time);
-    if (clip.media === 0 && Math.abs(video().currentTime - target) > 0.001) video().currentTime = target;
+    if (clip.media === 0) seek(target);
   }
   refresh();
+}
+
+/// O instante do ficheiro para onde se quer saltar quando o salto em curso acabar.
+let pendingSeek: number | null = null;
+
+/// Salta para um instante do ficheiro. Ao arrastar pedem-se dezenas de saltos por segundo: se cada um interrompesse
+/// o anterior, o leitor nunca chegava a mostrar imagem nenhuma e o arrasto parecia engasgado. Assim só há um salto
+/// de cada vez; enquanto ele decorre guarda-se o último sítio pedido, e é para esse que se salta a seguir.
+function seek(target: number): void {
+  const v = video();
+  if (v.seeking) {
+    pendingSeek = target;
+    return;
+  }
+  pendingSeek = null;
+  if (Math.abs(v.currentTime - target) > 0.001) v.currentTime = target;
 }
 
 function play(on: boolean): void {
@@ -331,13 +368,23 @@ function trackPointerDown(e: PointerEvent): void {
   const target = e.target as HTMLElement;
   const handle = target.id === "vb-start" ? "start" : target.id === "vb-end" ? "end" : "head";
   const track = $("vb-track");
-  track.setPointerCapture(e.pointerId);
+  try {
+    track.setPointerCapture(e.pointerId);
+  } catch {
+    // (um ponteiro simulado nos autotestes não se pode capturar)
+  }
   track.classList.add("dragging");
   $("vb-ghost").hidden = true;
   play(false);
-  const move = (ev: PointerEvent) => {
+  // Ao pegar numa alça, ela não salta: guarda-se a distância entre o rato e o instante que ela marca, e é essa
+  // distância que se mantém durante o arrasto. (Clicar na barra, fora das alças, leva o cursor para o rato.)
+  const grabbed = handle === "start" ? (marked ? start : time) : handle === "end" ? (marked ? end : time) : null;
+  const offset = grabbed === null || !view || view.duration <= 0 ? 0 : e.clientX - ($("vb-rail").getBoundingClientRect().left + (grabbed / view.duration) * $("vb-rail").clientWidth);
+  // (cada movimento do rato mexe logo nas peças; o que se doseia é o salto do leitor de vídeo, em `seek`)
+  const move = (ev: PointerEvent) => apply(ev.clientX);
+  const apply = (clientX: number) => {
     if (!view) return;
-    const t = timeAt(ev.clientX);
+    const t = timeAt(clientX - offset);
     if (handle !== "head" && !marked) {
       // a primeira alça que se arrasta começa o trecho no sítio do cursor
       marked = true;
@@ -366,7 +413,7 @@ function trackPointerDown(e: PointerEvent): void {
   track.addEventListener("pointermove", move);
   track.addEventListener("pointerup", up);
   track.addEventListener("pointercancel", up);
-  move(e);
+  apply(e.clientX);
 }
 
 // ---- Guardar
@@ -442,10 +489,11 @@ function keyDown(e: KeyboardEvent): void {
   let handled = true;
   if (key === " ") play(!playing);
   else if (key === "escape") {
-    if (hasSelection()) {
+    // (Esc desfaz a marcação; o vídeo não se «fecha»: troca-se de item pela faixa da biblioteca)
+    if (marked) {
       resetSelection();
       refresh();
-    } else closeVideoBar();
+    }
   } else if (ctrl && key === "z") void send({ op: e.shiftKey ? "redo" : "undo" }, time);
   else if (ctrl && key === "y") void send({ op: "redo" }, time);
   else if (key === "delete" || key === "backspace") void cut();
@@ -532,8 +580,15 @@ export function initVideoBar(h: VideoBarHost): void {
   on("vb-frame", () => void saveFrame());
   on("vb-gif", () => void saveAs("gif"));
   on("vb-clip", () => void saveAs("mp4"));
+  on("vb-pop-cancel", () => {
+    resetSelection();
+    refresh();
+  });
+  on("vb-pop-save", () => void saveAs("mp4"));
+  on("vb-pop-cut", () => void cut());
+  // (os botões do menu estão dentro da barra do tempo: carregar neles não é arrastar o cursor)
+  $("vb-pop").addEventListener("pointerdown", (e) => e.stopPropagation());
   on("vb-file", () => void saveAs("file"));
-  on("vb-close", closeVideoBar);
   on("vb-reveal", () => {
     if (view) void invoke("library_reveal", { path: view.path }).catch((err) => host.showError(String(err)));
   });
@@ -570,6 +625,11 @@ export function initVideoBar(h: VideoBarHost): void {
   $("vb-track").addEventListener("pointermove", trackHover);
   $("vb-track").addEventListener("pointerleave", trackLeave);
   $("vb-stage").addEventListener("click", () => play(!playing));
+  // (a largura da barra muda com a janela: as peças voltam a pôr-se no sítio)
+  new ResizeObserver(() => {
+    railWidth = $("vb-rail").clientWidth;
+    if (videoBarIsOpen()) refresh();
+  }).observe($("vb-rail"));
   window.addEventListener("keydown", keyDown, true);
   window.addEventListener("keyup", keyUp, true);
   document.addEventListener("pointerdown", (e) => {
@@ -578,6 +638,9 @@ export function initVideoBar(h: VideoBarHost): void {
   // (se o leitor parar por conta própria, por exemplo ao perder o ficheiro, o botão acompanha)
   video().addEventListener("pause", () => {
     if (playing && !video().seeking && video().currentTime > 0 && !video().ended) window.setTimeout(() => playing && video().paused && play(false), 150);
+  });
+  video().addEventListener("seeked", () => {
+    if (pendingSeek !== null) seek(pendingSeek);
   });
   video().addEventListener("error", () => {
     if (view) host.showError(L("Este vídeo não pôde ser reproduzido."));
@@ -668,9 +731,18 @@ export async function videoBarSelfTest(): Promise<string[]> {
   key("o");
   await sleep(200);
   check("I e O marcam um trecho", hasSelection() && Math.abs(start - 1) < 0.05 && Math.abs(end - 2) < 0.05, `${start.toFixed(2)} a ${end.toFixed(2)}`);
-  await press("vb-cut");
+  check("o menu do trecho aparece logo", !$("vb-pop").hidden);
+  await press("vb-pop-cancel");
+  await sleep(150);
+  check("«Cancelar» desfaz a marcação e esconde o menu", !hasSelection() && $("vb-pop").hidden === true);
+  setTime(1);
+  key("i");
+  setTime(2);
+  key("o");
+  await sleep(150);
+  await press("vb-pop-cut");
   await sleep(600);
-  check("cortar tira o trecho e deixa a marca", Math.abs((view?.duration ?? 0) - (duration - 1)) < 0.05 && $("vb-marks").childElementCount === 1, `duração ${duration.toFixed(2)} → ${(view?.duration ?? 0).toFixed(2)}`);
+  check("«Eliminar» tira o trecho e deixa a marca", Math.abs((view?.duration ?? 0) - (duration - 1)) < 0.05 && $("vb-marks").childElementCount === 1, `duração ${duration.toFixed(2)} → ${(view?.duration ?? 0).toFixed(2)}`);
   // tocar por cima do corte: o vídeo salta o que foi cortado
   setTime(0.7);
   await press("vb-play");
@@ -681,6 +753,50 @@ export async function videoBarSelfTest(): Promise<string[]> {
   await press("vb-undo");
   await sleep(600);
   check("desfazer repõe o trecho", Math.abs((view?.duration ?? 0) - duration) < 0.05 && $("vb-marks").childElementCount === 0);
+  // arrastar as peças com o rato: têm de seguir o rato pelo sítio por onde se pegou, e nunca se sobrepor
+  const railBox = () => $("vb-rail").getBoundingClientRect();
+  const box = (id: string) => $(id).getBoundingClientRect();
+  const pointer = (el: HTMLElement, type: string, x: number) => el.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: railBox().top + 17, button: 0, pointerId: 7, bubbles: true }));
+  const apart = () => box("vb-start").right <= box("vb-head").left + 0.6 && box("vb-head").right <= box("vb-end").left + 0.6;
+  const places = () => `verde ${Math.round(box("vb-start").left - railBox().left)}–${Math.round(box("vb-start").right - railBox().left)}, cursor ${Math.round(box("vb-head").left - railBox().left)}–${Math.round(box("vb-head").right - railBox().left)}, âmbar ${Math.round(box("vb-end").left - railBox().left)}–${Math.round(box("vb-end").right - railBox().left)}`;
+  /// Pega na peça pelo meio e arrasta-a `by` píxeis, em passos; devolve quanto a peça andou de facto.
+  const drag = async (id: string, by: number): Promise<number> => {
+    const before = box(id);
+    const from = before.left + before.width / 2;
+    pointer($(id), "pointerdown", from);
+    const jump = box(id).left - before.left;
+    for (let i = 1; i <= 10; i++) {
+      pointer($("vb-track"), "pointermove", from + (by * i) / 10);
+      await sleep(16);
+    }
+    const moved = box(id).left - before.left;
+    if (Math.abs(jump) > 0.6) log.push(`FALHOU: ao pegar em ${id} a peça saltou ${jump.toFixed(1)} px`);
+    pointer($("vb-track"), "pointerup", from + by);
+    await sleep(60);
+    return moved;
+  };
+  key("Escape");
+  await sleep(100);
+  pointer($("vb-rail"), "pointerdown", railBox().left + railBox().width * 0.4);
+  pointer($("vb-track"), "pointerup", railBox().left + railBox().width * 0.4);
+  await sleep(100);
+  check("clicar na barra leva o cursor para lá, com as alças coladas (o losango inteiro)", Math.abs(box("vb-head").left + 9 - (railBox().left + railBox().width * 0.4)) < 1.5 && apart() && Math.abs(box("vb-start").right - box("vb-head").left) < 0.6 && Math.abs(box("vb-end").left - box("vb-head").right) < 0.6, places());
+  const span = Math.round(railBox().width * 0.25);
+  let went = await drag("vb-end", span);
+  check("arrastar a alça do fim: segue o rato e abre o trecho", Math.abs(went - span) < 1.5 && hasSelection() && apart(), `pedido ${span} px, andou ${went.toFixed(1)} px; ${places()}`);
+  check("com o cursor junto à alça do fim, não se tapam", apart(), places());
+  went = await drag("vb-start", -Math.round(span / 2));
+  check("arrastar a alça do início: segue o rato", Math.abs(went + Math.round(span / 2)) < 1.5 && apart(), `andou ${went.toFixed(1)} px; ${places()}`);
+  check("com o cursor junto à alça do início, não se tapam", apart(), places());
+  // o cursor para o meio do trecho, para o início e para o fim: nunca tapa as alças
+  for (const fraction of [0.5, 0, 1]) {
+    setTime(start + (end - start) * fraction);
+    await sleep(30);
+    check(`cursor a ${fraction * 100} % do trecho: peças sem sobreposição`, apart(), places());
+  }
+  check("o menu do trecho está à vista depois de largar", !$("vb-pop").hidden);
+  key("Escape");
+  await sleep(100);
   // muitos saltos seguidos (o leitor cancela pedidos ao ficheiro: era o que fechava a app)
   for (let i = 0; i < 60; i++) {
     setTime(((i * 37) % 100) / 100 * duration);

@@ -165,5 +165,9 @@
   "Abrir as Definições": "Open Settings",
   "O microfone não está a dar som. Se o portátil está fechado, o microfone interno fica desligado: escolha outro microfone nas definições de som do sistema.": "The microphone is giving no sound. If the laptop is closed, the built-in microphone is turned off: choose another microphone in the system sound settings.",
   "O som que o microfone está a apanhar": "The sound the microphone is picking up",
-  "Escolher o microfone": "Choose the microphone"
+  "Escolher o microfone": "Choose the microphone",
+  "Guardar como novo vídeo": "Save as new video",
+  "Eliminar": "Delete",
+  "Guardar o trecho marcado como vídeo novo na biblioteca": "Save the marked span as a new video in the library",
+  "Tirar o trecho marcado do vídeo (Delete)": "Remove the marked span from the video (Delete)"
 }

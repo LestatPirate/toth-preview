@@ -359,10 +359,32 @@
                   <div id="vb-range" hidden></div>
                   <div id="vb-marks"></div>
                   <div id="vb-ghost" hidden></div>
-                  <div id="vb-start" class="vb-handle" title="Início do trecho: arraste para marcar (I)"></div>
-                  <div id="vb-end" class="vb-handle" title="Fim do trecho: arraste para marcar (O)"></div>
-                  <div id="vb-head"></div>
+                  <!-- O cursor e as alças: três peças de um losango (ver os estilos). Cada peça é um desenho com a sua
+                       sombra (o mesmo contorno, um pouco abaixo e esbatido) e um fio escuro à volta. -->
+                  <div id="vb-start" class="vb-handle vb-piece" title="Início do trecho: arraste para marcar (I)">
+                    <svg viewBox="-2 -2 17 38" width="17" height="38" aria-hidden="true">
+                      <polygon class="shade" points="13,7 13,27 0,17" transform="translate(0 1.4)" />
+                      <polygon class="body" points="13,7 13,27 0,17" />
+                    </svg>
+                  </div>
+                  <div id="vb-end" class="vb-handle vb-piece" title="Fim do trecho: arraste para marcar (O)">
+                    <svg viewBox="-2 -2 17 38" width="17" height="38" aria-hidden="true">
+                      <polygon class="shade" points="0,7 13,17 0,27" transform="translate(0 1.4)" />
+                      <polygon class="body" points="0,7 13,17 0,27" />
+                    </svg>
+                  </div>
+                  <div id="vb-head" class="vb-piece">
+                    <svg viewBox="-2 -2 22 38" width="22" height="38" aria-hidden="true">
+                      <polygon class="shade" points="9,0 18,7 18,27 9,34 0,27 0,7" transform="translate(0 1.4)" />
+                      <polygon class="body" points="9,0 18,7 18,27 9,34 0,27 0,7" />
+                    </svg>
+                  </div>
                   <span id="vb-bubble" data-no-l hidden></span>
+                  <div id="vb-pop" class="vb-pop" hidden>
+                    <button id="vb-pop-cancel" type="button">Cancelar</button>
+                    <button id="vb-pop-save" type="button" title="Guardar o trecho marcado como vídeo novo na biblioteca">Guardar como novo vídeo</button>
+                    <button id="vb-pop-cut" class="danger" type="button" title="Tirar o trecho marcado do vídeo (Delete)">Eliminar</button>
+                  </div>
                 </div>
               </div>
               <div class="vb-times">
@@ -397,7 +419,6 @@
               <div class="vb-small">
                 <button id="vb-file" class="vb-round" type="button" data-icon="export" title="Exportar em MP4 para uma pasta à escolha (o trecho marcado, ou o vídeo todo já com os cortes)…">Exportar MP4</button>
                 <button id="vb-reveal" class="vb-round" type="button" data-icon="open" title="Mostrar no Explorador">Mostrar no Explorador</button>
-                <button id="vb-close" class="vb-round" type="button" data-icon="close" title="Fechar o vídeo (Esc)">Fechar</button>
               </div>
             </div>
           </div>

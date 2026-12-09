@@ -1665,10 +1665,12 @@ body.video-open .statusbar .zoom {
   padding: 14px 18px 12px;
 }
 
-/* a barra do tempo: grossa e arredondada; as alças ficam por fora das pontas, por isso há margem dos lados */
+/* A barra do tempo. A calha (`.vb-rail`) vai exatamente do instante zero ao fim do vídeo: tudo o que está lá
+   dentro se põe pela percentagem do tempo, e os tempos por baixo alinham com as duas pontas. A margem dos lados é
+   o espaço das alças quando estão numa ponta. */
 .vb-track {
   height: 34px;
-  padding: 0 16px;
+  padding: 0 28px;
   cursor: pointer;
   touch-action: none;
 }
@@ -1681,8 +1683,8 @@ body.video-open .statusbar .zoom {
 .vb-rail::before {
   content: "";
   position: absolute;
-  left: -8px;
-  right: -8px;
+  left: 0;
+  right: 0;
   top: 10px;
   height: 14px;
   border-radius: 7px;
@@ -1692,21 +1694,24 @@ body.video-open .statusbar .zoom {
 /* o trecho marcado, entre as duas alças */
 #vb-range {
   position: absolute;
+  left: 0;
   top: 10px;
   height: 14px;
-  background: color-mix(in srgb, var(--accent) 55%, var(--surface));
+  /* (azul, para não se confundir com a alça âmbar do fim) */
+  background: color-mix(in srgb, var(--accent) 60%, var(--surface));
   pointer-events: none;
 }
 
 .vb-mark {
   position: absolute;
-  top: 7px;
-  width: 4px;
-  height: 20px;
-  margin-left: -2px;
-  border-radius: 2px;
-  background: #facc15;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3);
+  top: 6px;
+  width: 3px;
+  height: 22px;
+  margin-left: -1.5px;
+  border-radius: 1.5px;
+  /* (vermelho: aqui foi cortado um trecho) */
+  background: #d93025;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.7);
   pointer-events: none;
 }
 
@@ -1719,65 +1724,149 @@ body.video-open .statusbar .zoom {
   pointer-events: none;
 }
 
-/* as alças: verde para o início (à esquerda do cursor), vermelha para o fim (à direita), cada uma com duas riscas */
-.vb-handle {
+/* O cursor e as alças são três peças de um losango de 44 × 34, centrado na barra: ao meio o cursor (uma faixa clara
+   de 18, com bico em cima e em baixo), à esquerda a alça do início (um triângulo verde de 13) e à direita a do fim
+   (um triângulo âmbar de 13).
+
+   As peças nunca se sobrepõem: o triângulo verde fica sempre meia largura do cursor (9) à esquerda do instante do
+   início, e o âmbar 9 à direita do instante do fim. Assim o cursor cabe à justa entre os dois, esteja no início,
+   no fim ou sem trecho marcado (e aí as três peças juntam-se no losango inteiro).
+
+   Cada peça é um desenho (SVG) com a sua sombra, e põe-se no sítio com um deslocamento em píxeis calculado pelo
+   código. (Uma versão anterior usava recortes com sombra por filtro, e o motor da página deixava às vezes uma
+   cópia da peça desenhada no sítio antigo.) */
+.vb-piece {
   position: absolute;
-  top: 4px;
-  width: 15px;
-  height: 26px;
-  cursor: ew-resize;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
-  background-image: linear-gradient(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.45)), linear-gradient(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.45));
-  background-repeat: no-repeat;
-  background-size: 2px 12px;
-  transition: filter 0.12s ease;
+  left: 0;
+  top: 0;
+  height: 34px;
 }
 
-.vb-handle:hover {
-  filter: brightness(1.12);
-}
-
-#vb-start {
-  margin-left: -26px;
-  border-radius: 5px 0 0 5px;
-  background-color: #34a853;
-  background-position: 4px 7px, 8px 7px;
-}
-
-#vb-end {
-  margin-left: 11px;
-  border-radius: 0 5px 5px 0;
-  background-color: #d93025;
-  background-position: 5px 7px, 9px 7px;
-}
-
-/* (com um trecho marcado, cada alça encosta ao seu limite em vez de dar espaço ao cursor) */
-#vb-start.free {
-  margin-left: -15px;
-}
-
-#vb-end.free {
-  margin-left: 0;
-}
-
-/* o cursor: uma pega branca com bico para baixo, entre as duas alças */
-#vb-head {
+.vb-piece svg {
   position: absolute;
-  top: 2px;
-  width: 22px;
-  height: 32px;
-  margin-left: -11px;
-  /* (a sombra vai aqui e o recorte no filho: um recorte cortava a sombra do próprio elemento) */
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+  left: -2px;
+  top: -2px;
+  overflow: visible;
   pointer-events: none;
 }
 
-#vb-head::before {
+.vb-piece .shade {
+  fill: rgba(0, 0, 0, 0.3);
+}
+
+.vb-piece .body {
+  stroke: rgba(0, 0, 0, 0.38);
+  stroke-width: 0.8;
+  stroke-linejoin: round;
+}
+
+.vb-handle {
+  width: 13px;
+  cursor: ew-resize;
+}
+
+/* (a zona onde se agarra é um pouco mais larga do que o desenho, para o lado de fora) */
+.vb-handle::after {
   content: "";
   position: absolute;
-  inset: 0;
-  background: #fff;
-  clip-path: polygon(0 0, 100% 0, 100% 68%, 50% 100%, 0 68%);
+  top: 0;
+  bottom: 0;
+  width: 8px;
+}
+
+#vb-start {
+  margin-left: -22px;
+}
+
+#vb-start::after {
+  right: 100%;
+}
+
+#vb-start .body {
+  fill: #5aa63c;
+}
+
+#vb-end {
+  margin-left: 9px;
+}
+
+#vb-end::after {
+  left: 100%;
+}
+
+#vb-end .body {
+  fill: #f59e0b;
+}
+
+#vb-head {
+  width: 18px;
+  margin-left: -9px;
+  pointer-events: none;
+}
+
+#vb-head .body {
+  fill: #f1f1f4;
+}
+
+/* o menu do trecho marcado: por cima da barra, com um bico a apontar para o meio do trecho */
+.vb-pop {
+  --arrow: 0px;
+  position: absolute;
+  bottom: calc(100% + 12px);
+  z-index: 6;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  transform: translateX(-50%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.3);
+  cursor: default;
+  white-space: nowrap;
+}
+
+.vb-pop[hidden] {
+  display: none;
+}
+
+.vb-pop::after {
+  content: "";
+  position: absolute;
+  left: calc(50% + var(--arrow));
+  bottom: -7px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  transform: rotate(45deg);
+}
+
+.vbar .vb-pop button {
+  height: 30px;
+  padding: 0 14px;
+  font-weight: 600;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--surface) 88%, #fff);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.vbar .vb-pop button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.vbar .vb-pop button.danger:hover:not(:disabled) {
+  background: #c5281c;
+}
+
+.vbar .vb-pop button.danger {
+  color: #fff;
+  background: #d93025;
+  border-color: #b3261e;
 }
 
 #vb-bubble {
@@ -1799,7 +1888,8 @@ body.video-open .statusbar .zoom {
 .vb-times {
   display: flex;
   justify-content: space-between;
-  padding: 4px 8px 0;
+  /* (a mesma margem da barra do tempo: os tempos ficam por baixo das suas duas pontas) */
+  padding: 4px 28px 0;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: var(--fg);
@@ -1811,6 +1901,8 @@ body.video-open .statusbar .zoom {
   align-items: center;
   gap: 12px;
   margin-top: 6px;
+  /* (alinhados com as pontas da barra do tempo) */
+  padding: 0 28px;
 }
 
 .vb-side,
@@ -1839,7 +1931,8 @@ body.video-open .statusbar .zoom {
   border: 1px solid var(--border);
   border-radius: 50%;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
-  transition: transform 0.12s ease, filter 0.12s ease, opacity 0.12s ease;
+  /* (ao passar o rato só muda a cor de fundo: aumentar ou clarear o botão fazia o ícone piscar) */
+  transition: background-color 0.12s ease;
 }
 
 .vbar button.vb-pill {
@@ -1867,12 +1960,12 @@ body.video-open .statusbar .zoom {
 
 .vbar button.vb-round:hover:not(:disabled),
 .vbar button.vb-pill:hover:not(:disabled) {
-  filter: brightness(1.06);
-  transform: scale(1.06);
+  background: var(--hover);
 }
 
-.vbar button.vb-round:active:not(:disabled) {
-  transform: scale(0.94);
+.vbar button.vb-round:active:not(:disabled),
+.vbar button.vb-pill:active:not(:disabled) {
+  background: var(--border);
 }
 
 .vbar button:disabled {
@@ -1937,7 +2030,7 @@ body.video-open .statusbar .zoom {
   background: var(--accent);
   border-radius: 10px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
-  transition: transform 0.12s ease, filter 0.12s ease;
+  transition: background-color 0.12s ease;
 }
 
 .vb-big-icon .icon {
@@ -1946,8 +2039,7 @@ body.video-open .statusbar .zoom {
 }
 
 .vbar button.vb-big:hover:not(:disabled) .vb-big-icon {
-  filter: brightness(1.1);
-  transform: scale(1.04);
+  background: color-mix(in srgb, var(--accent) 86%, #000);
 }
 
 .vb-small button.vb-round {

@@ -196,7 +196,8 @@ void *tm_writer_open(const char *path, int width, int height, int bitrate, int f
                     AVVideoProfileLevelKey : AVVideoProfileLevelH264HighAutoLevel,
                     AVVideoAllowFrameReorderingKey : @NO,
                     AVVideoExpectedSourceFrameRateKey : @(fps),
-                    AVVideoMaxKeyFrameIntervalKey : @(fps * 2),
+                    // (uma imagem completa por segundo: saltar e arrastar no vídeo fica mais leve, a troco de um ficheiro um pouco maior)
+                    AVVideoMaxKeyFrameIntervalKey : @(fps),
                 },
             };
             if (![w.writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo]) {
