@@ -93,6 +93,9 @@ struct StartupArgs {
     /// Teste: `--videobar-selftest <vídeo.tothvideo> <saida.txt>` abre o vídeo e carrega nos botões da barra
     /// (reproduzir, pausar, imagem a imagem, marcar, cortar, desfazer), dizendo o que cada um fez.
     videobar_selftest: bool,
+    /// Teste: `--ops-selftest <captura> <saida.txt>` cria uma imagem em branco e muda nomes na pasta de `--library`,
+    /// dizendo o que cada passo fez.
+    ops_selftest: bool,
     /// `--panel <library|prefs>`: abre a app já com esse painel à vista.
     panel: Option<String>,
 }
@@ -112,10 +115,11 @@ impl StartupArgs {
                     out.open = Some(args[i + 1].clone());
                     i += 1;
                 }
-                "--render" | "--edit-selftest" | "--ocr-edit-selftest" | "--videobar-selftest" if i + 2 < args.len() => {
+                "--render" | "--edit-selftest" | "--ocr-edit-selftest" | "--videobar-selftest" | "--ops-selftest" if i + 2 < args.len() => {
                     out.selftest = args[i] != "--render";
                     out.ocr_edit = args[i] == "--ocr-edit-selftest";
                     out.videobar_selftest = args[i] == "--videobar-selftest";
+                    out.ops_selftest = args[i] == "--ops-selftest";
                     out.open = Some(args[i + 1].clone());
                     out.render_out = Some(args[i + 2].clone());
                     i += 2;
@@ -694,6 +698,10 @@ pub fn run() {
             videocap::video_status,
             videocap::video_record,
             videocap::video_pause,
+            desk::library_rename,
+            desk::new_blank_capture,
+            desk::new_capture_from_clipboard,
+            shots::capture_copy,
             videocap::video_toggle,
             videocap::video_microphones,
             videocap::video_microphone_menu,
@@ -794,6 +802,18 @@ pub fn run() {
             finish_render,
             fail_render
         ])
-        .run(tauri::generate_context!())
-        .expect("erro ao iniciar o Toth Preview");
+        .build(tauri::generate_context!())
+        .expect("erro ao iniciar o Toth Preview")
+        .run(|app, event| {
+            // macOS: fechar a janela só a esconde (a app fica na barra de menus). Clicar no ícone da Dock, ou abrir
+            // a app outra vez, traz a janela de volta. (Se já há janelas à vista, como a barra de uma gravação,
+            // fica tudo como está.)
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows, .. } = event {
+                if !has_visible_windows && !shots::is_busy() {
+                    shots::show_main(app);
+                }
+            }
+            let _ = (app, &event);
+        });
 }

@@ -169,5 +169,20 @@
   "Guardar como novo vídeo": "Save as new video",
   "Eliminar": "Delete",
   "Guardar o trecho marcado como vídeo novo na biblioteca": "Save the marked span as a new video in the library",
-  "Tirar o trecho marcado do vídeo (Delete)": "Remove the marked span from the video (Delete)"
+  "Tirar o trecho marcado do vídeo (Delete)": "Remove the marked span from the video (Delete)",
+  "Renomear…": "Rename…",
+  "Renomear": "Rename",
+  "Não foi possível mudar o nome": "Could not rename",
+  "Escreva um nome.": "Type a name.",
+  "O nome não pode ter / \\ : * ? \" < > | nem começar por ponto.": "The name cannot contain / \\ : * ? \" < > | or start with a dot.",
+  "O nome é comprido demais (120 letras no máximo).": "The name is too long (120 characters at most).",
+  "Já existe uma captura com esse nome.": "There is already a capture with that name.",
+  "Nova imagem": "New image",
+  "Nova imagem: em branco ou da área de transferência": "New image: blank or from the clipboard",
+  "Imagem em branco": "Blank image",
+  "Tamanho em píxeis (largura × altura):": "Size in pixels (width × height):",
+  "Escreva a largura e a altura, por exemplo 1280 × 720.": "Type the width and the height, for example 1280 × 720.",
+  "Não foi possível criar a imagem": "Could not create the image",
+  "A área de transferência não tem nenhuma imagem.": "The clipboard has no image.",
+  "Copiar para a área de transferência, sem guardar nem abrir o editor (Ctrl+C)": "Copy to the clipboard, without saving or opening the editor (Ctrl+C)"
 }

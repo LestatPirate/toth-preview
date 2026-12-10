@@ -16,6 +16,8 @@ export interface StripHost {
   openLibrary(): void;
   showMenu(x: number, y: number, entries: (MenuEntry | null)[]): void;
   showError(message: string): void;
+  /// Pergunta o nome novo e muda-o.
+  rename(path: string): void;
 }
 
 /// Quantas capturas a faixa mostra.
@@ -113,6 +115,7 @@ function cell(item: LibraryItem): HTMLElement {
   el.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     host.showMenu(e.clientX, e.clientY, [
+      { label: L("Renomear…"), enabled: true, run: () => host.rename(item.path) },
       { label: L("Ocultar da faixa"), enabled: true, run: () => void setHiddenFromStrip(item.path, true) },
       { label: L("Mostrar no Explorador"), enabled: true, run: () => void invoke("library_reveal", { path: item.path }).catch((err) => host.showError(String(err))) },
       null,

@@ -339,6 +339,17 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* (clicar no nome muda-o) */
+  cursor: text;
+  justify-self: start;
+  max-width: 100%;
+  padding: 1px 6px;
+  margin-left: -6px;
+  border-radius: 5px;
+}
+
+.statusbar .name:not(:empty):hover {
+  background: var(--hover);
 }
 
 .statusbar .zoom {

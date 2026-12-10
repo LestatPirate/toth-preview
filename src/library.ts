@@ -66,6 +66,8 @@ export interface LibraryHost {
   closeCapture(): void;
   showError(message: string): void;
   showMenu(x: number, y: number, entries: (MenuEntry | null)[]): void;
+  /// Pergunta o nome novo e muda-o.
+  rename(path: string): void;
 }
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -164,6 +166,7 @@ function cell(item: LibraryItem): HTMLElement {
     e.preventDefault();
     host.showMenu(e.clientX, e.clientY, [
       { label: L("Abrir"), enabled: true, run: () => void openItem(item) },
+      { label: L("Renomear…"), enabled: true, run: () => host.rename(item.path) },
       isHiddenFromStrip(item.path)
         ? { label: L("Mostrar na faixa de baixo"), enabled: true, run: () => void setHiddenFromStrip(item.path, false) }
         : { label: L("Ocultar da faixa de baixo"), enabled: true, run: () => void setHiddenFromStrip(item.path, true) },

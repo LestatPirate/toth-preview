@@ -232,6 +232,19 @@ pub fn edited_name(stem: &str) -> String {
     format!("{}_editado", stem.replace("_editado", ""))
 }
 
+/// Fecha a edição de vídeo se for a deste pacote (antes de lhe mudar o nome). Diz se estava aberta.
+pub fn close_if_open(state: &AppState, package: &Path) -> bool {
+    let mut guard = state.video_edit.lock().unwrap();
+    if !guard.as_ref().is_some_and(|s| s.package == package) {
+        return false;
+    }
+    if let Some(session) = guard.take() {
+        session.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        close_session(session);
+    }
+    true
+}
+
 fn close_session(session: EditSession) {
     let _ = std::fs::remove_dir_all(&session.cache);
 }

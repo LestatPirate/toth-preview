@@ -419,6 +419,19 @@ async function confirm(): Promise<void> {
   }
 }
 
+/// «Copiar»: a área escolhida vai só para a área de transferência (não se guarda nem se abre no editor).
+async function copyOnly(): Promise<void> {
+  const rect = targetRect();
+  if (done || !rect) return;
+  done = true;
+  try {
+    const windowId = selection ? picked : suggestion?.kind === "window" ? suggestion.id : null;
+    await invoke("capture_copy", { rect, windowId });
+  } catch {
+    done = false;
+  }
+}
+
 /// A área escolhida, em píxeis físicos do ecrã.
 function targetRect(): { x: number; y: number; width: number; height: number } | null {
   const target: Box | null = selection ?? suggestion;
@@ -475,6 +488,9 @@ function onKeyDown(e: KeyboardEvent): void {
   if (e.key === "Enter") {
     e.preventDefault();
     void confirm();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+    e.preventDefault();
+    void copyOnly();
   } else if (e.key === "Escape") {
     e.preventDefault();
     cancel();
@@ -593,6 +609,7 @@ async function start(): Promise<void> {
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("contextmenu", (e) => e.preventDefault());
   document.getElementById("confirm")!.addEventListener("click", () => void confirm());
+  document.getElementById("copy")!.addEventListener("click", () => void copyOnly());
   document.getElementById("cancel")!.addEventListener("click", cancel);
   document.getElementById("text")!.addEventListener("click", () => void captureText());
   document.getElementById("scroll")!.addEventListener("click", () => void captureScroll());

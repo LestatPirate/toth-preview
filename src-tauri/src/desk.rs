@@ -167,6 +167,95 @@ pub fn library_path(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// O nome que o utilizador escreveu, pronto para ser um nome de ficheiro nos dois sistemas: sem espaços nas pontas,
+/// sem os caracteres que um deles não aceita, sem começar por ponto (ficava escondido) e com um tamanho razoável.
+pub fn clean_name(name: &str) -> Result<String, String> {
+    let name = name.trim().trim_end_matches('.').trim();
+    if name.is_empty() {
+        return Err("Escreva um nome.".into());
+    }
+    if name.starts_with('.') || name.chars().any(|c| c.is_control() || "/\\:*?\"<>|".contains(c)) {
+        return Err("O nome não pode ter / \\ : * ? \" < > | nem começar por ponto.".into());
+    }
+    if name.chars().count() > 120 {
+        return Err("O nome é comprido demais (120 letras no máximo).".into());
+    }
+    Ok(name.to_string())
+}
+
+/// Muda o nome de uma captura ou de um vídeo da biblioteca (a extensão fica a mesma). Devolve o caminho novo.
+/// Se estava aberta, a sessão fecha-se: quem chamou volta a abri-la pelo caminho novo.
+#[tauri::command]
+pub fn library_rename(path: String, name: String, app: AppHandle, state: State<AppState>) -> Result<String, String> {
+    let from = library_path(&app, &path)?;
+    let name = clean_name(&name)?;
+    let extension = from.extension().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+    let to = from.with_file_name(format!("{name}.{extension}"));
+    if to == from {
+        return Ok(path);
+    }
+    // (num disco que não distingue maiúsculas, mudar só a caixa do nome é o mesmo ficheiro: isso pode-se)
+    let same_file = to.to_string_lossy().to_lowercase() == from.to_string_lossy().to_lowercase();
+    if to.exists() && !same_file {
+        return Err("Já existe uma captura com esse nome.".into());
+    }
+    {
+        let mut session = state.session.lock().unwrap();
+        if session.as_ref().is_some_and(|s| s.path == from) {
+            *session = None;
+        }
+    }
+    crate::videoedit::close_if_open(&state, &from);
+    // o reconhecimento de texto em segundo plano não pode estar a gravar nesta captura, nem voltar ao nome antigo
+    state.indexer.queue.lock().unwrap().retain(|p| *p != from);
+    let _guard = state.indexer.writing.lock().unwrap();
+    std::fs::rename(&from, &to).map_err(|e| format!("Não foi possível mudar o nome: {e}"))?;
+    // quem estava oculto da faixa de baixo continua oculto, com o nome novo
+    let (old, new) = (from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    let snapshot = {
+        let mut s = state.settings.lock().unwrap();
+        if s.strip_hidden.iter().any(|n| *n == old) {
+            s.strip_hidden.retain(|n| *n != old);
+            s.strip_hidden.push(new);
+            s.strip_hidden.sort();
+            Some(s.clone())
+        } else {
+            None
+        }
+    };
+    if let Some(snapshot) = snapshot {
+        let _ = store(&app, &snapshot);
+    }
+    Ok(to.to_string_lossy().into_owned())
+}
+
+/// O lado maior que uma imagem nova pode ter, em píxeis.
+const NEW_IMAGE_MAX: u32 = 16_000;
+
+/// «Imagem em branco»: uma captura nova, vazia, com esse tamanho, de fundo branco ou transparente. Devolve o caminho.
+#[tauri::command(async)]
+pub fn new_blank_capture(width: u32, height: u32, transparent: bool, app: AppHandle) -> Result<String, String> {
+    if width == 0 || height == 0 || width > NEW_IMAGE_MAX || height > NEW_IMAGE_MAX {
+        return Err(format!("O tamanho tem de estar entre 1 e {NEW_IMAGE_MAX} píxeis de cada lado."));
+    }
+    let fill = if transparent { image::Rgba([0, 0, 0, 0]) } else { image::Rgba([255, 255, 255, 255]) };
+    let image = image::RgbaImage::from_pixel(width, height, fill);
+    capture::save_new(&shots::library_folder(&app)?, &image, transparent).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// «Nova imagem da área de transferência»: a imagem que lá estiver passa a ser uma captura nova. Devolve o caminho.
+#[tauri::command(async)]
+pub fn new_capture_from_clipboard(app: AppHandle) -> Result<String, String> {
+    let none = || "A área de transferência não tem nenhuma imagem.".to_string();
+    let data = arboard::Clipboard::new().and_then(|mut c| c.get_image()).map_err(|_| none())?;
+    let image = image::RgbaImage::from_raw(data.width as u32, data.height as u32, data.bytes.into_owned()).ok_or_else(none)?;
+    if image.width() == 0 || image.height() == 0 {
+        return Err(none());
+    }
+    let transparent = image.pixels().any(|p| p.0[3] < 255);
+    capture::save_new(&shots::library_folder(&app)?, &image, transparent).map(|p| p.to_string_lossy().into_owned())
+}
+
 /// A miniatura atual da captura (com as anotações): `preview.png`, ou o original se ainda não a tiver.
 #[tauri::command]
 pub fn library_preview(path: String, app: AppHandle) -> Result<Response, String> {
@@ -486,4 +575,19 @@ pub fn change_folder(path: Option<String>, app: AppHandle, state: State<AppState
     // a captura aberta mudou de sítio: o editor volta a abri-la no caminho novo
     *state.session.lock().unwrap() = None;
     Ok(FolderChange { result, old_folder: old.to_string_lossy().into_owned(), settings: settings_view(&app)? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_cleaned_for_both_systems() {
+        assert_eq!(clean_name("  Relatório de vendas  ").unwrap(), "Relatório de vendas");
+        assert_eq!(clean_name("versão 2.").unwrap(), "versão 2", "sem ponto no fim (o Windows não o aceita)");
+        assert!(clean_name("   ").is_err());
+        assert!(clean_name("a/b").is_err() && clean_name("a\\b").is_err() && clean_name("a:b").is_err() && clean_name("que?").is_err());
+        assert!(clean_name(".escondido").is_err());
+        assert!(clean_name(&"x".repeat(121)).is_err() && clean_name(&"x".repeat(120)).is_ok());
+    }
 }

@@ -25,6 +25,11 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 const OVERLAY_PREFIX: &str = "overlay-";
 
 /// Marca (ou desmarca) uma captura em curso: enquanto durar, o atalho e os menus não começam outra.
+/// Há uma seleção, uma gravação ou uma captura com rolagem a decorrer?
+pub fn is_busy() -> bool {
+    BUSY.load(Ordering::SeqCst)
+}
+
 pub fn set_busy(busy: bool) {
     BUSY.store(busy, Ordering::SeqCst);
 }
@@ -439,6 +444,41 @@ fn cancel(app: &AppHandle) {
         }
         let _ = app.emit_to("main", "capture-cancelled", ());
     }
+}
+
+/// «Copiar»: a área escolhida vai só para a área de transferência (não se guarda nem se abre no editor), e tudo
+/// volta a ficar como estava antes da seleção.
+#[tauri::command]
+pub fn capture_copy(rect: PixelRect, window_id: Option<u32>, window: WebviewWindow, app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    let index = overlay_index(&window)?;
+    let shadow = state.settings.lock().unwrap().capture_window_shadow;
+    let (image, picked) = {
+        let guard = state.capture.lock().unwrap();
+        let run = guard.as_ref().ok_or("não há captura em curso")?;
+        let image = run.frozen.crop(index, rect).ok_or("a seleção está vazia")?;
+        let scale = (run.frozen.monitors[index].scale * 100.0).round() / 100.0;
+        let picked = window_id.map(|id| (id, run.frozen.windows.iter().find(|w| w.id == id).map(|w| (w.width, w.height)), scale));
+        (image, picked)
+    };
+    std::thread::spawn(move || {
+        let image = match picked {
+            Some((id, expected, scale)) => window_image(id, image, expected, scale, shadow),
+            None => image,
+        };
+        let restore = close_selection(&app).is_some_and(|run| run.restore_main);
+        let copied = if app.state::<AppState>().startup.testing() { Ok(()) } else { copy_to_clipboard(&image) };
+        if restore {
+            show_main(&app);
+        }
+        let _ = match copied {
+            Ok(()) => app.emit_to("main", "capture-copied", ()),
+            Err(e) => {
+                show_main(&app);
+                app.emit_to("main", "capture-error", format!("Não foi possível copiar para a área de transferência: {e}"))
+            }
+        };
+    });
+    Ok(())
 }
 
 /// O fim de uma captura de imagem, como no Mac: guarda, copia para a área de transferência e abre no editor.

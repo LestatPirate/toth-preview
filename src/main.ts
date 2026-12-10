@@ -51,7 +51,7 @@ import {
 } from "./canvastool";
 import { effectsSettled, setEffectListener } from "./inpaint";
 import { initQuickStyles, purgeQuickStyles, quickStyles, refreshQuickStyles, saveQuickStyle } from "./quickstyles";
-import { showSheet } from "./sheet";
+import { showMessage, showSheet } from "./sheet";
 import { initTooltips } from "./tooltip";
 import { isMac } from "./platform";
 import { blockAt, clickBlock, copyRecognized, editAllBlocks, editBlock, initOcr, leaveOcr, ocrBlocks, ocrBusy, ocrMarked, recognize } from "./ocrtool";
@@ -99,6 +99,7 @@ interface StartupArgs {
   selftest: boolean;
   ocr_edit: boolean;
   videobar_selftest: boolean;
+  ops_selftest: boolean;
   capture_selftest: boolean;
   library_selftest: boolean;
   panel: string | null;
@@ -1843,6 +1844,88 @@ function closeCapture(): void {
   markStripCurrent();
 }
 
+/// O nome de uma captura ou de um vídeo, sem a pasta nem a extensão.
+function stemOf(path: string): string {
+  const file = path.split(/[\\/]/).pop() ?? path;
+  return file.replace(/\.[^.]+$/, "");
+}
+
+/// «Renomear…»: pergunta o nome novo e muda-o. Se era o que estava aberto, volta a abrir-se com o nome novo.
+async function renameItem(path: string): Promise<void> {
+  const current = stemOf(path);
+  let wanted = current;
+  for (;;) {
+    const answer = await showSheet({
+      title: L("Renomear"),
+      input: wanted,
+      buttons: [
+        { id: "cancel", label: L("Cancelar"), cancel: true },
+        { id: "ok", label: L("Renomear"), primary: true },
+      ],
+    });
+    if (answer.button !== "ok") return;
+    wanted = answer.text;
+    if (wanted.trim() === current) return;
+    const wasOpen = (videoBarPath() ?? source?.view.path ?? null) === path;
+    try {
+      // (a meio de escrever num objeto, o texto fica primeiro guardado)
+      if (wasOpen && editing) await finishTextEdit(false);
+      const renamed = await invoke<string>("library_rename", { path, name: wanted });
+      if (wasOpen) await openPath(renamed);
+      await refreshStrip();
+      if (libraryIsOpen()) await openLibrary();
+      return;
+    } catch (err) {
+      // (nome já usado ou com caracteres que não servem: diz porquê e deixa corrigir)
+      await showMessage(L("Não foi possível mudar o nome"), L(String(err)), L("Fechar"));
+    }
+  }
+}
+
+/// «Imagem em branco…»: pergunta o tamanho e o fundo, cria a captura vazia e abre-a.
+async function newBlankImage(): Promise<void> {
+  let size = localStorage.getItem(NEW_SIZE_KEY) ?? "1280 × 720";
+  for (;;) {
+    const answer = await showSheet({
+      title: L("Imagem em branco"),
+      text: L("Tamanho em píxeis (largura × altura):"),
+      input: size,
+      checkbox: { label: L("Fundo transparente"), enabled: true },
+      buttons: [
+        { id: "cancel", label: L("Cancelar"), cancel: true },
+        { id: "ok", label: L("Criar"), primary: true },
+      ],
+    });
+    if (answer.button !== "ok") return;
+    size = answer.text;
+    const numbers = size.match(/\d+/g)?.map(Number) ?? [];
+    try {
+      if (numbers.length !== 2) throw L("Escreva a largura e a altura, por exemplo 1280 × 720.");
+      const path = await invoke<string>("new_blank_capture", { width: numbers[0], height: numbers[1], transparent: answer.checked });
+      localStorage.setItem(NEW_SIZE_KEY, `${numbers[0]} × ${numbers[1]}`);
+      await refreshStrip();
+      await openPath(path);
+      return;
+    } catch (err) {
+      await showMessage(L("Não foi possível criar a imagem"), L(String(err)), L("Fechar"));
+    }
+  }
+}
+
+/// «Nova imagem da área de transferência»: a imagem copiada passa a ser uma captura nova, aberta no editor.
+async function newImageFromClipboard(): Promise<void> {
+  try {
+    const path = await invoke<string>("new_capture_from_clipboard");
+    await refreshStrip();
+    await openPath(path);
+  } catch (err) {
+    await showMessage(L("Não foi possível criar a imagem"), L(String(err)), L("Fechar"));
+  }
+}
+
+/// O último tamanho usado numa imagem em branco.
+const NEW_SIZE_KEY = "toth.new-image-size";
+
 async function pickAndOpen(): Promise<void> {
   const path = await open({ multiple: false, filters: [{ name: "Capturas do Toth", extensions: ["capture"] }] });
   if (typeof path === "string") await openPath(path);
@@ -2645,15 +2728,28 @@ function bindControls(): void {
   });
   // um Reparo acabou de ser calculado: o desenho repete-se com ele
   setEffectListener(() => window.requestAnimationFrame(redraw));
-  void initStrip({ openPath, currentPath: () => videoBarPath() ?? source?.view.path ?? null, closeCapture, openLibrary: () => void openLibrary(), showMenu, showError });
+  void initStrip({ openPath, currentPath: () => videoBarPath() ?? source?.view.path ?? null, closeCapture, openLibrary: () => void openLibrary(), showMenu, showError, rename: (path) => void renameItem(path) });
   applyIcons();
   // as notas dos painéis ficam num «i»: o texto aparece ao parar o rato por cima
   for (const note of document.querySelectorAll("aside.panel .note-small")) note.classList.add("tip-note");
   initTooltips();
 
   $("open").addEventListener("click", () => void pickAndOpen());
+  $("new").addEventListener("click", () => {
+    const box = $("new").getBoundingClientRect();
+    showMenu(box.left, box.bottom + 4, [
+      { label: L("Imagem em branco…"), enabled: true, run: () => void newBlankImage() },
+      { label: L("Nova imagem da área de transferência"), enabled: true, run: () => void newImageFromClipboard() },
+    ]);
+  });
+  // o nome em baixo: clicar nele muda o nome do que está aberto
+  $("name").title = L("Renomear…");
+  $("name").addEventListener("click", () => {
+    const path = videoBarPath() ?? source?.view.path ?? null;
+    if (path) void renameItem(path);
+  });
   $("prefs-button").addEventListener("click", () => void openPrefs());
-  initLibrary({ openPath, currentPath: () => videoBarPath() ?? source?.view.path ?? null, closeCapture, showError, showMenu });
+  initLibrary({ openPath, currentPath: () => videoBarPath() ?? source?.view.path ?? null, closeCapture, showError, showMenu, rename: (path) => void renameItem(path) });
   initPrefs({
     showError,
     languageChanged: () => {
@@ -3153,6 +3249,39 @@ window.addEventListener("DOMContentLoaded", async () => {
     return;
   }
   bindCapture();
+  if (args.open && args.ops_selftest) {
+    // autoteste da imagem em branco e do renomear (na pasta de `--library`; não toca na área de transferência)
+    const lines: string[] = [];
+    const check = (what: string, ok: boolean, detail = "") => lines.push(`${ok ? "certo" : "FALHOU"}: ${what}${detail ? ` (${detail})` : ""}`);
+    const fails = async (run: () => Promise<unknown>) => run().then(() => "", (e) => String(e));
+    try {
+      await openPath(args.open);
+      check("a captura dada abre", source?.view.path === args.open, $("name").textContent ?? "");
+      const blank = await invoke<string>("new_blank_capture", { width: 300, height: 200, transparent: false });
+      await openPath(blank);
+      check("a imagem em branco é criada e abre com o tamanho pedido", source?.view.path === blank && source.view.area.width === 300 && source.view.area.height === 200, `${source?.view.area.width} × ${source?.view.area.height}`);
+      const renamed = await invoke<string>("library_rename", { path: blank, name: "  Relatório de vendas  " });
+      check("renomear muda o ficheiro e limpa os espaços", stemOf(renamed) === "Relatório de vendas" && renamed !== blank, stemOf(renamed));
+      check("o nome antigo deixa de abrir", (await fails(() => loadCapture(blank))) !== "");
+      await openPath(renamed);
+      check("a captura abre pelo nome novo, que aparece em baixo", source?.view.path === renamed && $("name").textContent === "Relatório de vendas", $("name").textContent ?? "");
+      await commit({ op: "add", shape: { rect: { origin: { x: 20, y: 20 }, width: 80, height: 40 } }, style: toolStyle("rect") });
+      check("depois de renomear continua a editar-se", source?.view.items.length === 1);
+      const taken = await fails(() => invoke("library_rename", { path: args.open, name: "Relatório de vendas" }));
+      check("um nome já usado é recusado", taken.includes("Já existe"), taken);
+      const bad = await fails(() => invoke("library_rename", { path: renamed, name: "a/b" }));
+      check("um nome com / é recusado", bad !== "" , bad);
+      const empty = await fails(() => invoke("new_blank_capture", { width: 0, height: 10, transparent: true }));
+      check("uma imagem em branco sem tamanho é recusada", empty !== "", empty);
+      const clear = await invoke<string>("new_blank_capture", { width: 64, height: 48, transparent: true });
+      await openPath(clear);
+      check("a imagem transparente abre", source?.view.path === clear && source.view.area.width === 64);
+      await invoke("fail_render", { message: `RESULTADO\n${lines.join("\n")}` });
+    } catch (err) {
+      await invoke("fail_render", { message: `${lines.join("\n")}\nerro: ${String(err)}` });
+    }
+    return;
+  }
   if (args.open && args.videobar_selftest) {
     // autoteste da barra do vídeo: o resultado sai como texto (uma linha por verificação)
     try {
