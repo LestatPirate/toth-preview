@@ -86,7 +86,7 @@ O resto do que é específico de sistema foi escrito e testado só no Windows. P
 4. OCR no Mac: feito com o Vision (`src-tauri/macos/tothocr.m`, português e inglês, como no Toth). Testado com `--ocr` numa imagem sintética e pelo autoteste de captura.
 5. Gravação de vídeo no Mac: feita (ver acima). Confirmado com `--record-test`: imagem e áudio do sistema. Por confirmar pelo autor na app instalada: a moldura e a barra no sítio certo (Retina e vários ecrãs), o microfone, gravar uma janela.
 6. Editor de vídeo completo (`src/videoeditor.ts`, `src/videoannotate.ts`): a parte de sistema já existe nos dois; a interface está guardada mas não se abre (ver «A barra do vídeo»).
-6. Captura com rolagem: a moldura é uma janela transparente e que ignora cliques (`macOSPrivateApi` está ligado para isso). Confirmar.
+6. Captura com rolagem no Mac: a área é pedida em pontos e recortada em píxeis (`capture::grab_region`), porque num ecrã Retina pedir em píxeis dava uma área fora do ecrã e nenhuma captura chegava. Antes da correção o autoteste falhava sempre com o ecrã do portátil (escala 2); depois passou duas vezes, mas o ecrã ligado mudou para o externo (escala 1) a meio, por isso o caso Retina ficou por confirmar pelo autor. Se a captura falhar seguidamente durante 1 s, a app diz porquê em vez de ficar calada.
 9. Atualização: no Mac abre o `.dmg` descarregado. Desinstalação: apaga os dados; a app fica para arrastar para o Lixo.
 
 Código só de um sistema fica atrás de `#[cfg(windows)]` / `#[cfg(target_os = "macos")]`, com a mesma função pública nos dois.

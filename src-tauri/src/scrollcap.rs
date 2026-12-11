@@ -119,19 +119,34 @@ fn hud_position(rect: PixelRect, screen: (i32, i32), size: (i32, i32), scale: f6
 /// Fotografa a região em ciclo e entrega cada captura à colagem, até mandarem parar.
 fn spawn_worker(app: &AppHandle, run: &ScrollRun) -> std::thread::JoinHandle<()> {
     let (stop, paused, stitcher, status, app) = (run.stop.clone(), run.paused.clone(), run.stitcher.clone(), run.status.clone(), app.clone());
-    let (origin, rect) = (run.origin, run.rect);
+    let (origin, rect, scale) = (run.origin, run.rect, run.scale);
     std::thread::spawn(move || {
-        let Ok(monitor) = xcap::Monitor::from_point(origin.0 + rect.x, origin.1 + rect.y) else {
+        // (no Mac o canto do ecrã vem em pontos e a área em píxeis: o ponto dentro do ecrã tem de ir em pontos)
+        let inside = if cfg!(target_os = "macos") { (origin.0 + (rect.x as f64 / scale) as i32, origin.1 + (rect.y as f64 / scale) as i32) } else { (origin.0 + rect.x, origin.1 + rect.y) };
+        let Ok(monitor) = xcap::Monitor::from_point(inside.0, inside.1) else {
             let _ = app.emit_to("main", "capture-error", "não foi possível encontrar o ecrã da rolagem");
             return;
         };
         // (dá tempo à moldura e à barra para aparecerem antes da primeira captura ao vivo)
         std::thread::sleep(Duration::from_millis(150));
+        let mut failures = 0u32;
         while !stop.load(Ordering::SeqCst) {
             let began = Instant::now();
             // em pausa as capturas continuam a chegar mas são deitadas fora
             if !paused.load(Ordering::SeqCst) {
-                if let Ok(image) = monitor.capture_region(rect.x as u32, rect.y as u32, rect.width as u32, rect.height as u32) {
+                let grabbed = crate::capture::grab_region(&monitor, rect, scale);
+                // (uma captura que falha sempre não pode passar em silêncio: ao fim de um segundo diz-se porquê)
+                match &grabbed {
+                    Ok(_) => failures = 0,
+                    Err(error) => {
+                        failures += 1;
+                        if failures == 30 {
+                            shots::trace(&format!("rolagem: {error}"));
+                            let _ = app.emit_to("main", "capture-error", format!("A captura com rolagem não está a conseguir ler o ecrã: {error}"));
+                        }
+                    }
+                }
+                if let Ok(image) = grabbed {
                     let (changed, limit) = {
                         let mut s = stitcher.lock().unwrap();
                         let r = s.add(to_frame(image));

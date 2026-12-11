@@ -395,8 +395,50 @@ impl FrameDetector {
     }
 }
 
+/// Os pontos (unidades do ambiente de trabalho do macOS) que cobrem um intervalo de píxeis, e quantos píxeis sobram
+/// à esquerda: `(primeiro ponto, quantos pontos, píxeis a mais no início)`.
+pub fn points_covering(start: i32, length: i32, scale: f64) -> (u32, u32, u32) {
+    let scale = scale.max(0.1);
+    let first = (start as f64 / scale).floor().max(0.0);
+    let last = ((start + length) as f64 / scale).ceil();
+    (first as u32, (last - first).max(1.0) as u32, (start as f64 - first * scale).round().max(0.0) as u32)
+}
+
+/// Fotografa agora uma área de um ecrã: `rect` em píxeis físicos desse ecrã, e a imagem sai exatamente com esse
+/// tamanho. (Para a captura com rolagem, que fotografa a mesma área muitas vezes por segundo.)
+///
+/// No macOS a biblioteca de captura quer a área em pontos e devolve a imagem em píxeis: num ecrã Retina (2 píxeis
+/// por ponto) pedir em píxeis dava uma área fora do ecrã e a captura falhava. Pede-se então a área em pontos que
+/// cobre os píxeis pretendidos e recorta-se o que sobra.
+pub fn grab_region(monitor: &xcap::Monitor, rect: PixelRect, scale: f64) -> Result<RgbaImage, String> {
+    let failed = |e: xcap::XCapError| format!("não foi possível capturar o ecrã: {e}");
+    if cfg!(target_os = "macos") {
+        let (x, width, left) = points_covering(rect.x, rect.width, scale);
+        let (y, height, top) = points_covering(rect.y, rect.height, scale);
+        let image = monitor.capture_region(x, y, width, height).map_err(failed)?;
+        if (image.width(), image.height()) == (rect.width as u32, rect.height as u32) {
+            return Ok(image);
+        }
+        if left + rect.width as u32 > image.width() || top + rect.height as u32 > image.height() {
+            return Err(format!("a captura veio com {}×{} píxeis, menos do que a área pedida", image.width(), image.height()));
+        }
+        return Ok(image::imageops::crop_imm(&image, left, top, rect.width as u32, rect.height as u32).to_image());
+    }
+    monitor.capture_region(rect.x as u32, rect.y as u32, rect.width as u32, rect.height as u32).map_err(failed)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pixels_are_covered_by_whole_points() {
+        // escala 1: os pontos são os píxeis
+        assert_eq!(points_covering(100, 560, 1.0), (100, 560, 0));
+        // Retina (2 píxeis por ponto): a área em pontos é metade; píxeis ímpares pedem um ponto a mais e recortam-se
+        assert_eq!(points_covering(200, 1120, 2.0), (100, 560, 0));
+        assert_eq!(points_covering(201, 1119, 2.0), (100, 560, 1));
+        assert_eq!(points_covering(201, 1120, 2.0), (100, 561, 1));
+    }
+
     use super::*;
 
     fn fill(image: &mut RgbaImage, r: PixelRect, color: [u8; 4]) {
