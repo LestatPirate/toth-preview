@@ -475,6 +475,22 @@
             <option value="month">Últimos 30 dias</option>
             <option value="year">Este ano</option>
           </select>
+          <select id="library-kind" aria-label="Tipo" title="Mostrar imagens, vídeos, ou os dois (juntos ou separados)">
+            <option value="all">Imagens e vídeos</option>
+            <option value="grouped">Imagens e vídeos, separados</option>
+            <option value="images">Só imagens</option>
+            <option value="videos">Só vídeos</option>
+          </select>
+          <select id="library-sort" aria-label="Ordenar" title="Ordenar">
+            <option value="newest">Mais recentes primeiro</option>
+            <option value="oldest">Mais antigas primeiro</option>
+            <option value="name">Nome (A–Z)</option>
+            <option value="name-desc">Nome (Z–A)</option>
+          </select>
+          <label class="library-size" title="Tamanho das miniaturas (no máximo, uma por linha)">
+            <span data-icon="library" aria-hidden="true"></span>
+            <input id="library-size" type="range" min="120" max="1000" step="10" value="200" />
+          </label>
           <span id="library-pending" class="muted" hidden></span>
         </div>
         <div id="library-grid" class="library-grid" data-no-l></div>

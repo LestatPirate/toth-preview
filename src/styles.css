@@ -524,11 +524,13 @@ button:disabled {
 }
 
 .library-grid {
+  --thumb: 200px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  /* (o tamanho vem da barra deslizante da biblioteca: no máximo, uma miniatura por linha) */
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--thumb), 100%), 1fr));
   align-content: start;
   gap: 18px 16px;
   padding: 16px;
@@ -553,9 +555,9 @@ button:disabled {
 }
 
 .library-cell .thumb {
-  width: 200px;
+  width: 100%;
   max-width: 100%;
-  height: 130px;
+  height: calc(var(--thumb) * 0.65);
   display: grid;
   place-items: center;
   border-radius: 6px;
@@ -1794,7 +1796,8 @@ body.video-open .statusbar .zoom {
 }
 
 #vb-start .body {
-  fill: #5aa63c;
+  /* (o verde da ponta do degradê das barras deslizantes) */
+  fill: var(--slider-start);
 }
 
 #vb-end {
@@ -1806,7 +1809,8 @@ body.video-open .statusbar .zoom {
 }
 
 #vb-end .body {
-  fill: #f59e0b;
+  /* (o âmbar da outra ponta) */
+  fill: var(--slider-end);
 }
 
 #vb-head {
@@ -2234,4 +2238,91 @@ body.video-open .statusbar .zoom {
   display: flex;
   justify-content: flex-end;
   padding: 10px 18px 14px;
+}
+
+/* ---- Biblioteca: ordenar, filtrar por tipo e tamanho das miniaturas */
+
+.library-group {
+  grid-column: 1 / -1;
+  margin: 6px 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.library-group:first-child {
+  margin-top: 0;
+}
+
+.library-size {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.library-size .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.library-size input {
+  width: 120px;
+}
+
+/* ---- Barras deslizantes: todas com o mesmo desenho, um degradê de verde para âmbar (as cores pedidas pelo autor,
+   as mesmas das alças da barra do vídeo) e um botão redondo claro. */
+
+:root {
+  --slider-start: #8dcdbc;
+  --slider-end: #c78f4f;
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--slider-start), var(--slider-end));
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+input[type="range"]:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+input[type="range"]:focus-visible {
+  outline: none;
+}
+
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent), 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* (os seletores da biblioteca com a largura do texto escolhido, para não se cortarem) */
+.library-filters select {
+  width: auto;
+  min-width: 0;
+  flex: none;
 }

@@ -184,5 +184,18 @@
   "Escreva a largura e a altura, por exemplo 1280 × 720.": "Type the width and the height, for example 1280 × 720.",
   "Não foi possível criar a imagem": "Could not create the image",
   "A área de transferência não tem nenhuma imagem.": "The clipboard has no image.",
-  "Copiar para a área de transferência, sem guardar nem abrir o editor (Ctrl+C)": "Copy to the clipboard, without saving or opening the editor (Ctrl+C)"
+  "Copiar para a área de transferência, sem guardar nem abrir o editor (Ctrl+C)": "Copy to the clipboard, without saving or opening the editor (Ctrl+C)",
+  "Mostrar imagens, vídeos, ou os dois (juntos ou separados)": "Show images, videos, or both (together or separated)",
+  "Imagens e vídeos": "Images and videos",
+  "Imagens e vídeos, separados": "Images and videos, separated",
+  "Só imagens": "Images only",
+  "Só vídeos": "Videos only",
+  "Ordenar": "Sort",
+  "Mais recentes primeiro": "Newest first",
+  "Mais antigas primeiro": "Oldest first",
+  "Nome (A–Z)": "Name (A–Z)",
+  "Nome (Z–A)": "Name (Z–A)",
+  "Tamanho das miniaturas (no máximo, uma por linha)": "Thumbnail size (at most, one per row)",
+  "Vídeos": "Videos",
+  "Tipo": "Type"
 }

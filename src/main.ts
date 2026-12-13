@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { closeLibrary, filterItems, fold, initLibrary, libraryIsOpen, openLibrary, pendingText, recognizedTextOf, shownPaths, type LibraryItem } from "./library";
+import { closeLibrary, filterItems, fold, initLibrary, kindMatches, libraryIsOpen, openLibrary, pendingText, recognizedTextOf, shownPaths, sortItems, type LibraryItem } from "./library";
 import { applyShortcut, closePrefs, currentSettings, initPrefs, openPrefs, prefsAreOpen, selectedIcon, showCaptureShortcut } from "./prefs";
 import { checkCrashAtLaunch, checkUpdates } from "./extras";
 import { initPlayer, isVideoPath, openVideo } from "./player";
@@ -1051,7 +1051,8 @@ async function pasteAnnotations(clip: ClipPayload): Promise<void> {
 }
 
 /// Uma imagem de fora (de qualquer app, ou um ficheiro de imagem): fica dentro da captura, em `assets/`.
-/// Entra ao tamanho real; só se for maior do que a área é que se reduz, para caber.
+/// Entra sempre ao tamanho original, mesmo que seja maior do que a imagem em que se trabalha (decisão do autor): com o
+/// ajuste automático ligado, a área de trabalho cresce para a mostrar.
 async function pasteImage(blob: Blob): Promise<void> {
   if (!source) return;
   const bitmap = await createImageBitmap(blob);
@@ -1064,9 +1065,7 @@ async function pasteImage(blob: Blob): Promise<void> {
   if (!png) throw new Error("não foi possível converter a imagem");
   const asset = await invoke<string>("add_asset", new Uint8Array(await png.arrayBuffer()));
   source.assets.set(asset, bitmap);
-  const area = source.view.area;
-  const k = Math.min(1, area.width / bitmap.width, area.height / bitmap.height);
-  const width = bitmap.width * k, height = bitmap.height * k;
+  const width = bitmap.width, height = bitmap.height;
   const c = visibleCenter();
   const style = toolStyle("select");
   style.lineVisible = false;
@@ -1137,6 +1136,7 @@ function onPaste(e: ClipboardEvent): void {
   if (!data) return;
   e.preventDefault();
   const run = async () => {
+    await leaveCanvasFirst();
     const own = data.getData(CLIP_TYPE);
     if (own) return pasteAnnotations(JSON.parse(own) as ClipPayload);
     const image = [...data.files].find((f) => f.type.startsWith("image/"));
@@ -1148,6 +1148,7 @@ function onPaste(e: ClipboardEvent): void {
 
 /// «Colar» pelo menu: o que foi copiado no Toth; sem isso, tenta ler a área de transferência do sistema.
 async function pasteFromMenu(): Promise<void> {
+  await leaveCanvasFirst();
   try {
     if (lastCopied) return await pasteAnnotations(lastCopied);
     for (const item of await navigator.clipboard.read()) {
@@ -1754,6 +1755,16 @@ function refreshPanels(): void {
   refreshLayers();
 }
 
+/// A confirmação da Tela em curso (ao sair dela): o que se cola a seguir espera por ela.
+let leavingCanvas: Promise<void> = Promise.resolve();
+
+/// Antes de juntar objetos ao documento: com a Tela aberta, sai-se dela (o corte confirma-se e a área passa a poder
+/// crescer). Se se colasse com a Tela aberta, o objeto colado fora da área seria descartado ao sair.
+async function leaveCanvasFirst(): Promise<void> {
+  if (tool === "canvas") setTool("select");
+  await leavingCanvas;
+}
+
 function setTool(next: Tool): void {
   const before = tool;
   tool = next;
@@ -1763,7 +1774,7 @@ function setTool(next: Tool): void {
   // Tela: ao entrar guarda-se onde se estava (para cancelar) e alarga-se a vista; ao sair confirma-se
   if (before === "canvas" && next !== "canvas") {
     shownRect = null;
-    void confirmCanvas();
+    leavingCanvas = confirmCanvas();
     scale = fitScale();
   }
   if (next === "canvas" && before !== "canvas" && source) {
@@ -2951,6 +2962,16 @@ async function librarySelfTest(): Promise<void> {
   check("hoje", stems("", "today") === "a");
   check("últimos 30 dias", stems("", "month") === "ab");
   check("este ano", stems("", "year") === "ab" && stems("", "all") === "abc");
+  // ordenar e filtrar por tipo
+  const named = [sample("Captura 10"), sample("captura 2"), sample("Ávila", { video: true }), sample("Bolo")];
+  const order = (o: Parameters<typeof sortItems>[1]) => sortItems(named, o).map((i) => i.stem).join("|");
+  check("ordenar por nome: sem ligar a maiúsculas e acentos, números como números", order("name") === "Ávila|Bolo|captura 2|Captura 10");
+  check("ordenar por nome ao contrário", order("name-desc") === "Captura 10|captura 2|Bolo|Ávila");
+  check("só imagens e só vídeos", named.filter((i) => kindMatches(i, "images")).length === 3 && named.filter((i) => kindMatches(i, "videos")).map((i) => i.stem).join() === "Ávila");
+  check("ordenar por data", sortItems(pool, "newest").map((i) => i.stem).join("") === "abc" && sortItems(pool, "oldest").map((i) => i.stem).join("") === "cba");
+  // (a grelha a seguir é verificada com a ordem e os filtros de omissão, seja o que for que o utilizador escolheu)
+  $<HTMLSelectElement>("library-sort").value = "newest";
+  $<HTMLSelectElement>("library-kind").value = "all";
 
   // a grelha: as três capturas, da mais recente para a mais antiga, com miniatura
   $("strip-library").click();
@@ -2988,7 +3009,7 @@ async function librarySelfTest(): Promise<void> {
 
   // botão direito → Mover para a Reciclagem: sai da grelha e o editor fica vazio
   cells()[0].dispatchEvent(new MouseEvent("contextmenu", { clientX: 300, clientY: 200, bubbles: true, cancelable: true }));
-  const trash = document.querySelector<HTMLButtonElement>(`#context-menu button[data-label="Mover para a Reciclagem"]`);
+  const trash = document.querySelector<HTMLButtonElement>(`#context-menu button[data-label="${L("Mover para a Reciclagem")}"]`);
   check("menu da captura", trash !== null && !$("context-menu").hidden);
   trash!.click();
   await until("a captura sai da biblioteca", () => shownPaths().length === 2 && !shownPaths().includes(all[0]));

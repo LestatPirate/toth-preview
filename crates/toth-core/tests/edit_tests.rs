@@ -314,7 +314,20 @@ fn curves_steps_and_the_canvas() {
     d.perform(&EditOp::ConfirmCanvas);
     let ids: Vec<Uuid> = d.document().annotations().iter().map(|x| x.id).collect();
     assert!(ids.contains(&inside) && !ids.contains(&outside));
+    assert!(d.document().auto_expand, "depois do corte a área volta a acompanhar o conteúdo");
+    // colar um objeto fora da área cortada: a área cresce para o mostrar, e a imagem cortada não volta
+    d.perform(&EditOp::Add { shape: rect_at(250.0, 100.0, 40.0, 20.0), style: plain() });
+    let grown = d.document().area();
+    assert!(grown.max_x() >= 290.0 && grown.max_y() <= 150.0, "cresce só até ao objeto novo: {grown:?}");
+    assert_eq!(d.document().image_rect(), toth_core::Rect::new(0.0, 0.0, 200.0, 150.0), "a parte cortada da imagem continua fora");
     d.undo();
+    d.undo();
+    assert_eq!(d.document().annotations().len(), 2, "desfazer o corte traz de volta o que ficou de fora");
+    // uma tela aumentada à mão (com margem à volta do conteúdo) não volta a ajustar-se sozinha
+    let mut wide = EditSession::new(CaptureDocument::new(200.0, 100.0));
+    wide.perform(&EditOp::SetArea { rect: toth_core::Rect::new(-20.0, -20.0, 240.0, 140.0).into() });
+    wide.perform(&EditOp::ConfirmCanvas);
+    assert!(!wide.document().auto_expand && wide.document().area() == toth_core::Rect::new(-20.0, -20.0, 240.0, 140.0));
     d.perform(&EditOp::FitArea);
     assert_eq!(d.document().area(), toth_core::Rect::new(0.0, 0.0, 400.0, 300.0));
     d.perform(&EditOp::ResetArea);

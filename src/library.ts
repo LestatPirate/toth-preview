@@ -51,6 +51,35 @@ interface Indexed {
 }
 
 export type DateFilter = "all" | "today" | "week" | "month" | "year";
+export type KindFilter = "all" | "grouped" | "images" | "videos";
+export type SortOrder = "newest" | "oldest" | "name" | "name-desc";
+
+/// O que se escolheu nos filtros fica guardado para a próxima vez que a biblioteca abrir.
+const PREFS_KEY = "toth.library-view";
+
+/// A data de um item: a do nome (a da captura), ou a do ficheiro.
+function dateOf(item: LibraryItem): number {
+  return item.nameDateMs ?? item.modifiedMs;
+}
+
+/// Os itens pela ordem escolhida. Por nome, a comparação ignora maiúsculas e acentos e trata os números como
+/// números («Captura 2» antes de «Captura 10»); com nomes iguais, a mais recente primeiro.
+export function sortItems(items: LibraryItem[], order: SortOrder): LibraryItem[] {
+  const names = new Intl.Collator("pt", { sensitivity: "base", numeric: true });
+  const out = [...items];
+  if (order === "newest") out.sort((a, b) => dateOf(b) - dateOf(a));
+  else if (order === "oldest") out.sort((a, b) => dateOf(a) - dateOf(b));
+  else {
+    const sign = order === "name" ? 1 : -1;
+    out.sort((a, b) => sign * names.compare(titleOf(a), titleOf(b)) || dateOf(b) - dateOf(a));
+  }
+  return out;
+}
+
+/// Só as imagens, só os vídeos, ou tudo.
+export function kindMatches(item: LibraryItem, kind: KindFilter): boolean {
+  return kind === "images" ? !item.video : kind === "videos" ? item.video : true;
+}
 
 export interface MenuEntry {
   label: string;
@@ -214,7 +243,9 @@ function render(): void {
     { root: grid, rootMargin: "200px" },
   );
   grid.replaceChildren();
-  const shown = filterItems(view.items, query, date);
+  const kind = $<HTMLSelectElement>("library-kind").value as KindFilter;
+  const order = $<HTMLSelectElement>("library-sort").value as SortOrder;
+  const shown = sortItems(filterItems(view.items, query, date).filter((item) => kindMatches(item, kind)), order);
   if (view.items.length === 0) {
     emptyBox.replaceChildren(heading(L("Ainda não há capturas")), note(L("Tire uma com %@ ou importe uma imagem.", view.shortcut)));
   } else if (shown.length === 0) {
@@ -223,7 +254,52 @@ function render(): void {
   }
   emptyBox.hidden = shown.length > 0;
   grid.hidden = shown.length === 0;
-  for (const item of shown) grid.append(cell(item));
+  if (kind !== "grouped") {
+    for (const item of shown) grid.append(cell(item));
+    return;
+  }
+  // separados: primeiro as imagens, depois os vídeos, cada grupo com o seu título e quantos tem
+  for (const [video, title] of [[false, L("Imagens")], [true, L("Vídeos")]] as const) {
+    const group = shown.filter((item) => item.video === video);
+    if (group.length === 0) continue;
+    const header = document.createElement("h3");
+    header.className = "library-group";
+    header.textContent = `${title} · ${group.length}`;
+    grid.append(header);
+    for (const item of group) grid.append(cell(item));
+  }
+}
+
+/// O tamanho das miniaturas: a largura de cada uma, em píxeis. No máximo, uma por linha (a largura da grelha).
+function applySize(): void {
+  const grid = $("library-grid");
+  const slider = $<HTMLInputElement>("library-size");
+  const room = Math.max(160, grid.clientWidth - 32 - 12);
+  slider.max = String(Math.round(room));
+  const size = Math.min(Number(slider.value), room);
+  grid.style.setProperty("--thumb", `${size}px`);
+}
+
+/// Guarda o que está escolhido nos filtros.
+function saveView(): void {
+  const keep = {
+    kind: $<HTMLSelectElement>("library-kind").value,
+    sort: $<HTMLSelectElement>("library-sort").value,
+    size: $<HTMLInputElement>("library-size").value,
+  };
+  localStorage.setItem(PREFS_KEY, JSON.stringify(keep));
+}
+
+/// Repõe o que estava escolhido da última vez.
+function restoreView(): void {
+  try {
+    const kept = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as { kind?: string; sort?: string; size?: string };
+    if (kept.kind) $<HTMLSelectElement>("library-kind").value = kept.kind;
+    if (kept.sort) $<HTMLSelectElement>("library-sort").value = kept.sort;
+    if (kept.size) $<HTMLInputElement>("library-size").value = kept.size;
+  } catch {
+    // (preferências estragadas: ficam as de omissão)
+  }
 }
 
 function showPending(): void {
@@ -314,6 +390,7 @@ export function libraryIsOpen(): boolean {
 
 export async function openLibrary(): Promise<void> {
   $("library").hidden = false;
+  applySize();
   await reload();
   $<HTMLInputElement>("library-search").focus();
 }
@@ -334,6 +411,21 @@ export function initLibrary(h: LibraryHost): void {
   $("library-import").addEventListener("click", () => void importImages());
   $("library-search").addEventListener("input", render);
   $("library-date").addEventListener("change", render);
+  restoreView();
+  for (const id of ["library-kind", "library-sort"]) {
+    $(id).addEventListener("change", () => {
+      saveView();
+      render();
+    });
+  }
+  $("library-size").addEventListener("input", () => {
+    applySize();
+    saveView();
+  });
+  // (a grelha muda de largura com a janela: o máximo do tamanho acompanha)
+  new ResizeObserver(() => {
+    if (libraryIsOpen()) applySize();
+  }).observe($("library-grid"));
   $("library-clear").addEventListener("click", () => {
     $<HTMLInputElement>("library-search").value = "";
     render();

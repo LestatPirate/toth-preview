@@ -13,8 +13,42 @@ typedef struct {
     double x, y, width, height;
 } tm_text_line;
 
+/// Uma cópia da imagem ampliada `factor` vezes, com interpolação de qualidade (o texto fica com bordas suaves e não
+/// em escada, que é o que o Vision lê melhor). `NULL` se não foi possível.
+static CGImageRef enlarged(CGImageRef image, size_t width, size_t height, int factor) {
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(NULL, width * factor, height * factor, 8, 0, space, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(space);
+    if (!context) return NULL;
+    CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+    CGContextDrawImage(context, CGRectMake(0, 0, width * factor, height * factor), image);
+    CGImageRef out = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    return out;
+}
+
+/// As linhas que o Vision encontra numa imagem (`nil` com o erro em `*failure`).
+static NSArray<VNRecognizedTextObservation *> *recognize_lines(CGImageRef image, NSError **failure) {
+    VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.usesLanguageCorrection = YES;
+    request.recognitionLanguages = @[ @"pt-PT", @"en-US" ];
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
+    if (![handler performRequests:@[ request ] error:failure]) return nil;
+    return request.results ?: @[];
+}
+
+/// O lado maior até ao qual uma imagem também é lida ampliada 2× (acima disso o texto já é grande o bastante, e a
+/// imagem ampliada ficaria pesada).
+static const size_t ENLARGE_UP_TO = 4000;
+
 /// As linhas de texto de uma imagem RGBA (de cima para baixo, sem espaços entre linhas). Devolve quantas são (as
 /// caixas vêm em píxeis da imagem), ou -1 com o erro em `*err`. `*lines` liberta-se com `tm_ocr_free`.
+///
+/// Texto pequeno (letras com uns 13 píxeis de altura, como o de muitas janelas num ecrã normal) faz o Vision saltar
+/// linhas inteiras: numa captura de teste encontrava 18 de 30. Por isso uma imagem que não seja grande é lida também
+/// ampliada 2×, e fica a leitura que encontrar mais linhas. (As caixas do Vision vêm de 0 a 1, por isso servem para a
+/// imagem original seja qual for a leitura.)
 int tm_ocr(const uint8_t *rgba, int width, int height, tm_text_line **lines, char **err) {
     @autoreleasepool {
         *lines = NULL;
@@ -31,19 +65,25 @@ int tm_ocr(const uint8_t *rgba, int width, int height, tm_text_line **lines, cha
             if (err) *err = strdup("não foi possível preparar a imagem");
             return -1;
         }
-        VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
-        request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
-        request.usesLanguageCorrection = YES;
-        request.recognitionLanguages = @[ @"pt-PT", @"en-US" ];
-        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
         NSError *error = nil;
-        BOOL ok = [handler performRequests:@[ request ] error:&error];
+        NSArray<VNRecognizedTextObservation *> *found = recognize_lines(image, &error);
+        if ((size_t)MAX(width, height) <= ENLARGE_UP_TO) {
+            CGImageRef big = enlarged(image, (size_t)width, (size_t)height, 2);
+            if (big) {
+                NSError *bigError = nil;
+                NSArray<VNRecognizedTextObservation *> *more = recognize_lines(big, &bigError);
+                CGImageRelease(big);
+                if (more && (!found || more.count >= found.count)) {
+                    found = more;
+                    error = nil;
+                }
+            }
+        }
         CGImageRelease(image);
-        if (!ok) {
+        if (!found) {
             if (err) *err = strdup((error.localizedDescription ?: @"erro desconhecido").UTF8String);
             return -1;
         }
-        NSArray<VNRecognizedTextObservation *> *found = request.results ?: @[];
         tm_text_line *out = calloc(MAX((size_t)found.count, 1), sizeof(tm_text_line));
         int count = 0;
         for (VNRecognizedTextObservation *observation in found) {

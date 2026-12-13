@@ -434,6 +434,13 @@ fn apply_inner(doc: &mut CaptureDocument, op: &EditOp) -> Option<Vec<Uuid>> {
         EditOp::ConfirmCanvas => {
             let area = doc.area();
             doc.discard_outside(area);
+            // Depois de um corte, o que ficou de fora já não existe: a área pode voltar a crescer sozinha com o que se
+            // juntar (colar, desenhar) sem que a parte cortada reapareça. Só se a área é mesmo um corte, ajustado ao
+            // que ficou: uma área com margens à volta do conteúdo (a tela aumentada à mão), ou um objeto que atravessa
+            // a borda, continuam como foram escolhidos.
+            if !doc.auto_expand && doc.content_bounds() == doc.area() {
+                doc.auto_expand = true;
+            }
             None
         }
         EditOp::SetFontSize { ids, size } => {
