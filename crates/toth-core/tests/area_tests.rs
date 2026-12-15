@@ -90,8 +90,8 @@ fn cutting_a_band_joins_the_two_parts_in_one_undo_step() {
     let before = steps(&s);
 
     // corta as linhas 100…200: o que estava depois sobe 100 px e a área encolhe
-    let created = s.perform_all(&EditOp::CutOut { start: 100.0, end: 200.0, horizontal: true, asset: "TAIL.png".into(), zigzag: true, style: Style::default() });
-    assert_eq!(created.len(), 3, "apagado, imagem e linha de corte");
+    let created = s.perform_all(&EditOp::CutOut { start: 100.0, end: 200.0, horizontal: true, asset: "TAIL.png".into() });
+    assert_eq!(created.len(), 2, "apagado e imagem, sem linha de corte");
     let doc = s.document();
     assert!(doc.annotations().iter().all(|a| a.id != below), "o que estava todo depois da faixa vai nos píxeis levantados");
     assert!(doc.annotations().iter().any(|a| a.id == above));
@@ -99,7 +99,6 @@ fn cutting_a_band_joins_the_two_parts_in_one_undo_step() {
     assert!(matches!(&image.shape, Shape::Image { origin, width, height, asset } if *origin == Point::new(0.0, 100.0) && *width == 600.0 && *height == 200.0 && asset == "TAIL.png"));
     let group = image.group.expect("as peças do corte ficam agrupadas");
     assert!(created.iter().all(|id| doc.annotations().iter().find(|a| a.id == *id).unwrap().group == Some(group)));
-    assert!(matches!(&doc.annotations().iter().find(|a| a.id == created[2]).unwrap().shape, Shape::Zigzag { from, to } if *from == Point::new(0.0, 100.0) && *to == Point::new(600.0, 100.0)));
     assert_eq!(doc.area(), Rect::new(0.0, 0.0, 600.0, 300.0), "a área encolhe a altura da faixa");
 
     // achatar tudo numa imagem só faz parte do mesmo passo: desfazer uma vez repõe tudo como estava
@@ -113,10 +112,10 @@ fn cutting_a_band_joins_the_two_parts_in_one_undo_step() {
     assert_eq!(s.document().area(), Rect::new(0.0, 0.0, 600.0, 400.0));
 
     // uma faixa encostada à borda (ou fora da área) não se corta
-    assert!(s.perform_all(&EditOp::CutOut { start: 0.0, end: 50.0, horizontal: true, asset: "X.png".into(), zigzag: false, style: Style::default() }).is_empty());
-    assert!(s.perform_all(&EditOp::CutOut { start: 550.0, end: 700.0, horizontal: false, asset: "X.png".into(), zigzag: false, style: Style::default() }).is_empty());
-    // na vertical, sem linha de corte
-    let v = s.perform_all(&EditOp::CutOut { start: 200.0, end: 350.0, horizontal: false, asset: "V.png".into(), zigzag: false, style: Style::default() });
+    assert!(s.perform_all(&EditOp::CutOut { start: 0.0, end: 50.0, horizontal: true, asset: "X.png".into() }).is_empty());
+    assert!(s.perform_all(&EditOp::CutOut { start: 550.0, end: 700.0, horizontal: false, asset: "X.png".into() }).is_empty());
+    // na vertical
+    let v = s.perform_all(&EditOp::CutOut { start: 200.0, end: 350.0, horizontal: false, asset: "V.png".into() });
     assert_eq!(v.len(), 2);
     assert_eq!(s.document().area(), Rect::new(0.0, 0.0, 450.0, 400.0));
 }

@@ -5,7 +5,7 @@
 //! ecrãs congelados e o que acontece no fim (guardar, copiar, abrir no editor).
 
 use crate::AppState;
-use crate::capture::{self, FrameDetector, Frozen, PixelRect, WindowBox};
+use crate::capture::{self, FrameDetector, Frozen, PixelRect, Pointer, WindowBox};
 use crate::settings::KeyCombo;
 use crate::window_shot;
 use image::RgbaImage;
@@ -375,8 +375,9 @@ fn run(app: &AppHandle, mode: &str, script: Option<String>) -> Result<(), String
     let focus = frozen.monitor_at(cursor.x, cursor.y);
 
     if mode == "screen" {
-        let image = frozen.monitors[focus].image.clone();
-        return finish(app, &image, false);
+        let m = &frozen.monitors[focus];
+        let all = PixelRect { x: 0, y: 0, width: m.width() as i32, height: m.height() as i32 };
+        return finish_with_pointer(app, &m.image, false, wanted_pointer(app, &frozen, focus, all));
     }
 
     let frames: Vec<(i32, i32, u32, u32, f64)> = frozen.monitors.iter().map(|m| (m.x, m.y, m.width(), m.height(), m.scale)).collect();
@@ -452,19 +453,21 @@ fn cancel(app: &AppHandle) {
 pub fn capture_copy(rect: PixelRect, window_id: Option<u32>, window: WebviewWindow, app: AppHandle, state: State<AppState>) -> Result<(), String> {
     let index = overlay_index(&window)?;
     let shadow = state.settings.lock().unwrap().capture_window_shadow;
-    let (image, picked) = {
+    let (image, picked, pointer) = {
         let guard = state.capture.lock().unwrap();
         let run = guard.as_ref().ok_or("não há captura em curso")?;
         let image = run.frozen.crop(index, rect).ok_or("a seleção está vazia")?;
         let scale = (run.frozen.monitors[index].scale * 100.0).round() / 100.0;
         let picked = window_id.map(|id| (id, run.frozen.windows.iter().find(|w| w.id == id).map(|w| (w.width, w.height)), scale));
-        (image, picked)
+        (image, picked, wanted_pointer(&app, &run.frozen, index, rect))
     };
     std::thread::spawn(move || {
         let image = match picked {
             Some((id, expected, scale)) => window_image(id, image, expected, scale, shadow),
             None => image,
         };
+        let pointer = if picked.is_some() { pointer.map(|p| inside_shadow(p, &image, rect)) } else { pointer };
+        let image = pointer.map_or(image.clone(), |p| p.drawn_on(&image));
         let restore = close_selection(&app).is_some_and(|run| run.restore_main);
         let copied = if app.state::<AppState>().startup.testing() { Ok(()) } else { copy_to_clipboard(&image) };
         if restore {
@@ -481,12 +484,34 @@ pub fn capture_copy(rect: PixelRect, window_id: Option<u32>, window: WebviewWind
     Ok(())
 }
 
+/// O rato dentro do recorte, se nas Preferências se quer o rato nas capturas.
+fn wanted_pointer(app: &AppHandle, frozen: &Frozen, index: usize, rect: PixelRect) -> Option<Pointer> {
+    let wanted = app.state::<AppState>().settings.lock().unwrap().capture_pointer;
+    wanted.then(|| frozen.pointer_in(index, rect))?
+}
+
+/// Uma janela com sombra ganha uma margem igual de todos os lados: o rato acompanha-a.
+fn inside_shadow(mut pointer: Pointer, image: &RgbaImage, rect: PixelRect) -> Pointer {
+    pointer.x += (image.width() as i32 - rect.width).max(0) / 2;
+    pointer.y += (image.height() as i32 - rect.height).max(0) / 2;
+    pointer
+}
+
 /// O fim de uma captura de imagem, como no Mac: guarda, copia para a área de transferência e abre no editor.
 pub fn finish(app: &AppHandle, image: &RgbaImage, transparent_background: bool) -> Result<(), String> {
+    finish_with_pointer(app, image, transparent_background, None)
+}
+
+/// Como `finish`, com o rato por cima da imagem: objeto à parte na captura, e já desenhado na área de transferência.
+fn finish_with_pointer(app: &AppHandle, image: &RgbaImage, transparent_background: bool, pointer: Option<Pointer>) -> Result<(), String> {
     close_selection(app);
-    let path = capture::save_new(&library_folder(app)?, image, transparent_background)?;
+    let path = capture::save_with_pointer(&library_folder(app)?, image, transparent_background, pointer.as_ref())?;
     if !app.state::<AppState>().startup.testing() {
-        if let Err(e) = copy_to_clipboard(image) {
+        let copied = match &pointer {
+            Some(p) => copy_to_clipboard(&p.drawn_on(image)),
+            None => copy_to_clipboard(image),
+        };
+        if let Err(e) = copied {
             eprintln!("a captura não foi copiada para a área de transferência: {e}");
         }
     }
@@ -497,6 +522,51 @@ pub fn finish(app: &AppHandle, image: &RgbaImage, transparent_background: bool) 
 fn copy_to_clipboard(image: &RgbaImage) -> Result<(), String> {
     let data = arboard::ImageData { width: image.width() as usize, height: image.height() as usize, bytes: image.as_raw().into() };
     arboard::Clipboard::new().and_then(|mut c| c.set_image(data)).map_err(|e| e.to_string())
+}
+
+/// O que ficou na área de transferência depois de `copy_image`.
+#[derive(Serialize)]
+pub struct CopiedImage {
+    width: u32,
+    height: u32,
+    serial: i64,
+}
+
+/// «Copiar» no editor: a imagem final (PNG, no corpo do pedido) vai para a área de transferência.
+#[tauri::command(async)]
+pub fn copy_image(request: tauri::ipc::Request<'_>, state: State<'_, AppState>) -> Result<CopiedImage, String> {
+    let image = image::load_from_memory(&crate::raw_body(&request)?).map_err(|e| e.to_string())?.into_rgba8();
+    // (os testes não mexem na área de transferência do utilizador)
+    if !state.startup.testing() {
+        copy_to_clipboard(&image)?;
+    }
+    Ok(CopiedImage { width: image.width(), height: image.height(), serial: clipboard_number() })
+}
+
+/// O número da área de transferência: muda sempre que alguma app lá põe alguma coisa. Não se lê o que lá está.
+#[tauri::command(async)]
+pub fn clipboard_serial() -> i64 {
+    clipboard_number()
+}
+
+#[cfg(target_os = "macos")]
+fn clipboard_number() -> i64 {
+    unsafe extern "C" {
+        fn tm_clipboard_serial() -> i64;
+    }
+    // SAFETY: sem argumentos; só lê um contador do sistema.
+    unsafe { tm_clipboard_serial() }
+}
+
+#[cfg(windows)]
+fn clipboard_number() -> i64 {
+    // SAFETY: sem argumentos; só lê um contador do sistema.
+    i64::from(unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn clipboard_number() -> i64 {
+    0
 }
 
 #[tauri::command]
@@ -629,13 +699,13 @@ pub fn capture_confirm(rect: PixelRect, window_id: Option<u32>, window: WebviewW
     let index = overlay_index(&window)?;
     // com a sombra desligada nas Preferências, a janela sai ao tamanho exato
     let shadow = state.settings.lock().unwrap().capture_window_shadow;
-    let (image, picked) = {
+    let (image, picked, pointer) = {
         let guard = state.capture.lock().unwrap();
         let run = guard.as_ref().ok_or("não há captura em curso")?;
         let image = run.frozen.crop(index, rect).ok_or("a seleção está vazia")?;
         let scale = (run.frozen.monitors[index].scale * 100.0).round() / 100.0;
         let picked = window_id.map(|id| (id, run.frozen.windows.iter().find(|w| w.id == id).map(|w| (w.width, w.height)), scale));
-        (image, picked)
+        (image, picked, wanted_pointer(&app, &run.frozen, index, rect))
     };
     // capturar a janela e guardar pode demorar: fora da linha principal
     std::thread::spawn(move || {
@@ -643,7 +713,8 @@ pub fn capture_confirm(rect: PixelRect, window_id: Option<u32>, window: WebviewW
             Some((id, expected, scale)) => (window_image(id, image, expected, scale, shadow), shadow),
             None => (image, false),
         };
-        if let Err(message) = finish(&app, &image, transparent) {
+        let pointer = if picked.is_some() { pointer.map(|p| inside_shadow(p, &image, rect)) } else { pointer };
+        if let Err(message) = finish_with_pointer(&app, &image, transparent, pointer) {
             show_main(&app);
             let _ = app.emit_to("main", "capture-error", message);
         }

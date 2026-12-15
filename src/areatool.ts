@@ -23,10 +23,12 @@ export interface AreaHost {
   /// O objeto «Pintado» debaixo do ponto, se houver.
   paintedAt(p: Point): Promise<string | null>;
   /// O estilo da ferramenta (a cor do Pintar; a linha de corte do Cortar faixa).
-  style(tool: "fill" | "cutout"): Style;
+  style(tool: "fill"): Style;
   redraw(): void;
   showError(message: string): void;
   copyPng(png: Uint8Array): Promise<void>;
+  /// Um corte acabou: nada selecionado, de volta a Mover.
+  cutDone(): void;
 }
 
 export type AreaMode = "rect" | "ellipse" | "wand";
@@ -73,7 +75,6 @@ const wandTolerance = () => number("wandTolerance", 32);
 const wandContiguous = () => stored("wandContiguous", "1") === "1";
 const fillTolerance = () => number("fillTolerance", 32);
 const fillContiguous = () => stored("fillContiguous", "1") === "1";
-const cutoutZigzag = () => stored("cutoutZigzag", "1") === "1";
 
 /// Shift junta e Alt tira, em qualquer modo; senão vale o que está escolhido no painel.
 function combineFor(m: Modifiers): Combine {
@@ -312,14 +313,12 @@ export async function cutOut(rect: Rect, horizontal: boolean): Promise<boolean> 
       start: String(horizontal ? rect.y : rect.x),
       end: String(horizontal ? rect.y + rect.height : rect.x + rect.width),
       horizontal: horizontal ? "1" : "0",
-      zigzag: cutoutZigzag() ? "1" : "0",
-      style: encodeURIComponent(JSON.stringify(host.style("cutout"))),
     });
     await host.applied(await invoke<EditorView>("cut_out", new Uint8Array(shot.image.data.buffer), { headers }));
-    // o resultado do corte passa a ser uma imagem única, sem peças soltas
-    const flat = await invoke<EditorView>("flatten", await host.renderedPng());
-    await host.applied(flat);
-    if (flat.created) host.selectObject(flat.created);
+    // o resultado do corte passa a ser uma imagem única, sem peças soltas nem marcas (nem sequer fica selecionada:
+    // o tracejado da seleção parecia uma indicação do corte)
+    await host.applied(await invoke<EditorView>("flatten", await host.renderedPng()));
+    host.cutDone();
     return true;
   } catch (err) {
     host.showError(String(err));
@@ -385,7 +384,6 @@ export function refreshAreaPanel(): void {
   $<HTMLInputElement>("paint-tolerance").value = String(Math.min(128, fillTolerance()));
   $("paint-tolerance-value").textContent = String(Math.round(fillTolerance()));
   $<HTMLInputElement>("paint-contiguous").checked = fillContiguous();
-  $<HTMLInputElement>("cutout-zigzag").checked = cutoutZigzag();
 }
 
 export function initAreaTools(h: AreaHost): void {
@@ -401,7 +399,6 @@ export function initAreaTools(h: AreaHost): void {
   $("area-contiguous").addEventListener("change", () => set("wandContiguous", $<HTMLInputElement>("area-contiguous").checked ? "1" : "0"));
   $("paint-tolerance").addEventListener("input", () => set("fillTolerance", $<HTMLInputElement>("paint-tolerance").value));
   $("paint-contiguous").addEventListener("change", () => set("fillContiguous", $<HTMLInputElement>("paint-contiguous").checked ? "1" : "0"));
-  $("cutout-zigzag").addEventListener("change", () => set("cutoutZigzag", $<HTMLInputElement>("cutout-zigzag").checked ? "1" : "0"));
   $("area-lift").addEventListener("click", () => void areaAction("lift"));
   $("area-duplicate").addEventListener("click", () => void areaAction("duplicate"));
   $("area-copy").addEventListener("click", () => void copyAreaPixels());

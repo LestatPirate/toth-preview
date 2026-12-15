@@ -1010,16 +1010,16 @@ async function onPointerUp(e: PointerEvent): Promise<void> {
 
 // ---- Área de transferência, duplicar e ordem
 
-/// Tipo próprio na área de transferência: os elementos copiados, para se colarem editáveis.
-const CLIP_TYPE = "application/x-toth-annotations";
 /// Deslocamento de uma cópia colada no mesmo documento, para não ficar escondida por baixo do original.
 const PASTE_OFFSET = 24;
 
 interface ClipPayload {
   annotations: Annotation[];
+  /// O número da área de transferência com que ficou a cópia: se mudou, entretanto copiou-se outra coisa.
+  serial: number;
 }
 
-/// O último «Copiar» feito no Toth (o menu «Colar» usa-o; Ctrl+V lê a área de transferência do sistema).
+/// Os objetos do último «Copiar» feito no Toth.
 let lastCopied: ClipPayload | null = null;
 
 function selectedAnnotations(): Annotation[] {
@@ -1098,35 +1098,72 @@ async function pasteText(text: string): Promise<void> {
   }
 }
 
-/// «Copiar»: com seleção, os elementos (editáveis ao colar no Toth; para outras apps vai o texto deles);
-/// sem seleção, a imagem final.
-function onCopy(e: ClipboardEvent, cut: boolean): void {
-  if (!source || isTyping(e.target) || isTyping(document.activeElement)) return;
-  e.preventDefault();
-  const annotations = selectedAnnotations();
-  if (annotations.length === 0) {
-    // Texto da imagem: copia as linhas marcadas (ou todas); Selecionar: copia os píxeis da seleção
-    if (tool === "ocr" && !cut) void copyRecognized();
-    else if (tool === "area" && areaSelection() && !cut) void copyAreaPixels();
-    else if (!cut) void copyImage();
-    return;
+/// O que se copiou por último, segundo o núcleo: o tamanho da imagem e o número da área de transferência.
+interface CopiedImage {
+  width: number;
+  height: number;
+  serial: number;
+}
+let lastImageCopied: CopiedImage | null = null;
+
+/// Põe um PNG na área de transferência. Faz-se no lado Rust: o WebView só deixa escrever lá logo a seguir a um gesto
+/// do utilizador, e desenhar a imagem demora mais do que isso.
+async function copyPng(png: Uint8Array): Promise<CopiedImage> {
+  const copied = await invoke<CopiedImage>("copy_image", png);
+  lastImageCopied = copied;
+  lastCopied = null;
+  const note = $("copied");
+  note.hidden = false;
+  window.clearTimeout(copiedTimer);
+  copiedTimer = window.setTimeout(() => (note.hidden = true), 2500);
+  return copied;
+}
+let copiedTimer: number | undefined;
+
+/// Uma cópia de cada vez (premir Ctrl+C várias vezes seguidas não as acumula).
+let copying = false;
+
+/// «Copiar»: a imagem final, com as anotações, para colar em qualquer app (decisão do autor), haja ou não objetos
+/// selecionados. Os objetos selecionados ficam também guardados: ao colar no Toth, são eles que se colam.
+/// Exceções: com a ferramenta Selecionar, os píxeis da seleção; com o Texto da imagem, as linhas reconhecidas.
+/// «Cortar» copia do mesmo modo e tira os objetos selecionados.
+async function copyCurrent(cut = false): Promise<void> {
+  if (!source || copying) return;
+  const annotations = structuredClone(selectedAnnotations());
+  if (cut && annotations.length === 0) return;
+  copying = true;
+  try {
+    if (!cut && tool === "ocr" && ocrBlocks().length > 0) return await copyRecognized();
+    if (!cut && tool === "area" && areaSelection()) return await copyAreaPixels();
+    const copied = await copyPng(await renderPng(source, 1));
+    if (annotations.length > 0) lastCopied = { annotations, serial: copied.serial };
+    if (cut) await removeSelected();
+  } catch (err) {
+    showError(`${L("Não foi possível copiar a imagem")}: ${String(err)}`);
+  } finally {
+    copying = false;
   }
-  lastCopied = { annotations: structuredClone(annotations) };
-  e.clipboardData?.setData(CLIP_TYPE, JSON.stringify(lastCopied));
-  const texts = source.view.items.filter((i) => selected.has(i.annotation.id) && i.editableString).map((i) => i.editableString);
-  e.clipboardData?.setData("text/plain", texts.join("\n"));
-  if (cut) void removeSelected();
 }
 
-/// Põe a imagem final (PNG) na área de transferência, para colar noutras apps.
-async function copyImage(): Promise<void> {
-  if (!source) return;
-  try {
-    const png = await renderPng(source, 1);
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([png.buffer as ArrayBuffer], { type: "image/png" }) })]);
-  } catch (err) {
-    showError(`Não foi possível copiar a imagem: ${String(err)}`);
-  }
+/// O Ctrl+C e o Ctrl+X são do editor? (Não num campo de texto, nem com a Biblioteca, as Preferências, um aviso ou um
+/// vídeo abertos.)
+function copyIsOurs(target: EventTarget | null): boolean {
+  if (!source || alertIsOpen() || libraryIsOpen() || prefsAreOpen() || videoBarPath()) return false;
+  // (uma lista que ficou com o foco, como a da letra, não tem texto para copiar)
+  return ![target, document.activeElement].some((t) => isTyping(t) && !(t instanceof HTMLSelectElement));
+}
+
+/// Copiar e cortar pelo menu Editar do sistema (o teclado passa por `onKeyDown`).
+function onCopy(e: ClipboardEvent, cut: boolean): void {
+  if (!copyIsOurs(e.target)) return;
+  e.preventDefault();
+  void copyCurrent(cut);
+}
+
+/// Os objetos copiados no Toth, se a área de transferência ainda for a dessa cópia (senão copiou-se outra coisa depois).
+async function ownCopy(): Promise<ClipPayload | null> {
+  if (!lastCopied) return null;
+  return (await invoke<number>("clipboard_serial")) === lastCopied.serial ? lastCopied : null;
 }
 
 /// «Colar» (Ctrl+V): prefere os elementos do Toth; senão uma imagem; senão texto.
@@ -1135,13 +1172,15 @@ function onPaste(e: ClipboardEvent): void {
   const data = e.clipboardData;
   if (!data) return;
   e.preventDefault();
+  // (o conteúdo só se pode ler durante o evento)
+  const image = [...data.files].find((f) => f.type.startsWith("image/"));
+  const text = data.getData("text/plain");
   const run = async () => {
     await leaveCanvasFirst();
-    const own = data.getData(CLIP_TYPE);
-    if (own) return pasteAnnotations(JSON.parse(own) as ClipPayload);
-    const image = [...data.files].find((f) => f.type.startsWith("image/"));
+    const own = await ownCopy();
+    if (own) return pasteAnnotations(own);
     if (image) return pasteImage(image);
-    return pasteText(data.getData("text/plain"));
+    return pasteText(text);
   };
   run().catch((err) => showError(`Não foi possível colar: ${String(err)}`));
 }
@@ -1150,7 +1189,8 @@ function onPaste(e: ClipboardEvent): void {
 async function pasteFromMenu(): Promise<void> {
   await leaveCanvasFirst();
   try {
-    if (lastCopied) return await pasteAnnotations(lastCopied);
+    const own = await ownCopy();
+    if (own) return await pasteAnnotations(own);
     for (const item of await navigator.clipboard.read()) {
       const type = item.types.find((t) => t.startsWith("image/"));
       if (type) return await pasteImage(await item.getType(type));
@@ -1228,8 +1268,8 @@ async function onContextMenu(e: MouseEvent): Promise<void> {
   showMenu(e.clientX, e.clientY, [
     { label: "Editar texto", hint: "Enter", enabled: canEdit, run: () => void beginTextEdit({ id: primary! }) },
     null,
-    { label: "Cortar", hint: "Ctrl+X", enabled: any, run: () => document.execCommand("cut") },
-    { label: "Copiar", hint: "Ctrl+C", enabled: true, run: () => document.execCommand("copy") },
+    { label: "Cortar", hint: "Ctrl+X", enabled: any, run: () => void copyCurrent(true) },
+    { label: "Copiar", hint: "Ctrl+C", enabled: true, run: () => void copyCurrent() },
     { label: "Colar", hint: "Ctrl+V", enabled: true, run: () => void pasteFromMenu() },
     { label: "Duplicar", hint: "Ctrl+D", enabled: any, run: () => void duplicateSelected() },
     { label: "Apagar", hint: "Delete", enabled: any, run: () => void removeSelected() },
@@ -2194,11 +2234,25 @@ async function editSelfTest(path: string): Promise<void> {
   const copy = itemById(primary)!;
   if (Math.abs(copy.bounds.x - rectBounds().x - 24) > 0.5 || copy.annotation.rotation !== 180) throw new Error("a cópia devia ficar deslocada 24 px e com a mesma rotação");
 
-  const clipboard = new DataTransfer();
-  document.dispatchEvent(new ClipboardEvent("copy", { clipboardData: clipboard, bubbles: true, cancelable: true }));
-  if (!clipboard.getData(CLIP_TYPE)) throw new Error("copiar devia pôr os elementos na área de transferência");
-  document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
+  // com um objeto selecionado: sai a imagem inteira; colar no Toth cola o objeto
+  const whole = canvasSize(source!.view, 1);
+  const copiedWhole = () => lastImageCopied?.width === whole.width && lastImageCopied.height === whole.height && !copying;
+  press("c", true);
+  await until("copiar com um objeto selecionado copia a imagem final", () => copiedWhole() && lastCopied?.annotations.length === 1);
+  if ($("copied").hidden) throw new Error("falhou: devia aparecer «Imagem copiada»");
+  document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }));
   await until("colar criou outra cópia", () => items().length === countBefore + 2);
+  // sem nada selecionado, e com ⌘ em vez de Ctrl: a imagem final
+  const pastedCopy = primary;
+  select(null);
+  lastImageCopied = null;
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "c", metaKey: true, bubbles: true }));
+  await until("copiar sem seleção copia a imagem final", () => copiedWhole() && lastCopied === null);
+  // pelo menu Editar do sistema
+  lastImageCopied = null;
+  document.dispatchEvent(new ClipboardEvent("copy", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }));
+  await until("o menu Editar também copia", copiedWhole);
+  select(pastedCopy);
 
   const dot = document.createElement("canvas");
   dot.width = 40;
@@ -2453,7 +2507,6 @@ async function editSelfTest(path: string): Promise<void> {
   // 14) cortar faixa: a faixa desaparece, as duas partes juntam-se e fica tudo numa imagem só; um só desfazer
   // (a zona pintada apanhou o fundo todo e chega ao fim da imagem: com ela lá, a área não podia encolher)
   await commit({ op: "remove", ids: [paintedId] });
-  localStorage.removeItem("cutoutZigzag");
   press("x");
   if ($("cutout-panel").hidden) throw new Error("falhou: a secção Cortar faixa não apareceu");
   const beforeCut = items().length;
@@ -2473,6 +2526,7 @@ async function editSelfTest(path: string): Promise<void> {
   if (kinds().join() !== "erase,image" || Math.abs(A().height - (fullHeight - (cutTo.y - cutFrom.y))) > 1) {
     throw new Error(`falhou: a faixa foi cortada e o resultado achatado (ficou ${kinds().join()} com altura ${A().height}, esperada ${fullHeight - (cutTo.y - cutFrom.y)}; em baixo havia: ${lowObjects.join(" ")})`);
   }
+  await until("o resultado do corte não fica marcado", () => (tool as Tool) === "select" && selected.size === 0);
   press("z", true);
   for (let i = 0; i < 200 && items().length !== beforeCut; i++) await sleep(50);
   if (items().length !== beforeCut || A().height !== fullHeight) throw new Error(`falhou: um só desfazer repõe tudo (${items().length} objetos, altura ${A().height})`);
@@ -2623,8 +2677,14 @@ function onKeyDown(e: KeyboardEvent): void {
     }
     return;
   }
-  if (isTyping(e.target)) return;
   const key = e.key.toLowerCase();
+  // copiar e cortar (no Mac servem ⌘ e ⌃)
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (key === "c" || key === "x") && copyIsOurs(e.target)) {
+    e.preventDefault();
+    if (!e.repeat) void copyCurrent(key === "x");
+    return;
+  }
+  if (isTyping(e.target)) return;
   if ((e.ctrlKey || e.metaKey) && e.altKey && key === "l") {
     e.preventDefault();
     void toggleStrip();
@@ -2735,7 +2795,11 @@ function bindControls(): void {
     style: (which) => toolStyle(which),
     redraw,
     showError,
-    copyPng: (png) => navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([png.buffer as ArrayBuffer], { type: "image/png" }) })]),
+    copyPng: async (png) => void (await copyPng(png)),
+    cutDone: () => {
+      setTool("select");
+      select(null);
+    },
   });
   // um Reparo acabou de ser calculado: o desenho repete-se com ele
   setEffectListener(() => window.requestAnimationFrame(redraw));
@@ -2814,6 +2878,12 @@ function bindControls(): void {
   });
   canvas.addEventListener("dblclick", (e) => void onDoubleClick(e));
   canvas.addEventListener("contextmenu", (e) => void onContextMenu(e));
+  // (sem texto selecionado, o WebKit só ativa Copiar e Cortar no menu Editar se a página disser que os trata)
+  for (const name of ["beforecopy", "beforecut"]) {
+    document.addEventListener(name, (e) => {
+      if (copyIsOurs(e.target) && (name === "beforecopy" || selected.size > 0)) e.preventDefault();
+    });
+  }
   document.addEventListener("copy", (e) => onCopy(e, false));
   document.addEventListener("cut", (e) => onCopy(e, true));
   document.addEventListener("paste", onPaste);
@@ -3159,7 +3229,11 @@ async function captureSelfTest(): Promise<void> {
     if (!/[\\/]Toth_\d{4}-\d\d-\d\d_\d\d\.\d\d\.\d\d(_\d+)?\.capture$/.test(o.path)) throw new Error(`falhou: nome da captura (${o.path})`);
     await openPath(o.path);
     if (!source || source.view.path !== o.path) throw new Error(`falhou: ${what} não abriu no editor`);
-    if (source.view.items.length !== 0) throw new Error(`falhou: ${what} trouxe anotações`);
+    // (o rato, se estava na zona capturada, vem como objeto à parte, todo dentro da imagem)
+    const extra = source.view.items;
+    if (extra.length > 1 || extra.some((i) => i.kindName !== "Rato")) throw new Error(`falhou: ${what} trouxe anotações`);
+    const a = source.view.area;
+    if (a.width !== source.view.document.canvasWidth || a.height !== source.view.document.canvasHeight) throw new Error(`falhou: ${what}: o rato mudou o tamanho da imagem`);
     return source.view;
   };
   const size = (v: DocumentView) => [v.document.canvasWidth, v.document.canvasHeight];
@@ -3229,6 +3303,15 @@ async function captureSelfTest(): Promise<void> {
   // ecrã inteiro: sem seleção
   const screen = await capture("capturar o ecrã inteiro", "screen", null);
   const [sw, sh] = size(screen);
+  // no Mac o rato vem como objeto, e apaga-se como qualquer outro
+  if (isMac) {
+    const pointer = source!.view.items[0];
+    if (!pointer) throw new Error("falhou: o rato devia vir como objeto na captura do ecrã");
+    select(pointer.annotation.id);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    for (let i = 0; i < 100 && source!.view.items.length > 0; i++) await new Promise((r) => setTimeout(r, 30));
+    if (source!.view.items.length > 0) throw new Error("falhou: o rato não se apagou");
+  }
   if (sw < rw || sh < rh || sw < 640) throw new Error(`falhou: tamanho do ecrã (${sw}×${sh})`);
   if (new Set([regionPath, win.path, alonePath, screen.path]).size !== 4) throw new Error("falhou: capturas com o mesmo nome");
 

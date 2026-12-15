@@ -286,6 +286,9 @@ pub struct Annotation {
     pub group: Option<Uuid>,
 }
 
+/// Como começa o nome do ficheiro (em `assets/`) da imagem do rato que vem com uma captura.
+pub const POINTER_ASSET: &str = "cursor-";
+
 impl Annotation {
     pub fn new(z: i64, shape: Shape) -> Self {
         Self::with_style(z, shape, Style::default())

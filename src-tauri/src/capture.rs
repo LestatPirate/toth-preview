@@ -10,7 +10,8 @@ use image::{ExtendedColorType, ImageEncoder, RgbaImage, imageops};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use toth_core::{CaptureContainer, CaptureDocument, package};
+use toth_core::model::{POINTER_ASSET, Shape, Style};
+use toth_core::{CaptureContainer, CaptureDocument, Point, package};
 
 /// Lado maior da miniatura (`preview.png`), como no Mac.
 const PREVIEW_SIDE: u32 = 360;
@@ -56,17 +57,58 @@ pub struct PixelRect {
     pub height: i32,
 }
 
+/// O rato numa captura: a imagem dele e o canto, em píxeis do ecrã (ou do recorte) onde está.
+#[derive(Clone)]
+pub struct Pointer {
+    pub x: i32,
+    pub y: i32,
+    pub image: RgbaImage,
+}
+
+impl Pointer {
+    /// A parte do rato que cai dentro de `rect`, com o canto medido a partir dele. Corta-se pela borda: um objeto de
+    /// fora fazia crescer a área da captura.
+    pub fn within(&self, rect: PixelRect) -> Option<Pointer> {
+        let moved = PixelRect { x: self.x - rect.x, y: self.y - rect.y, width: self.image.width() as i32, height: self.image.height() as i32 };
+        let seen = clamp(moved, rect.width.max(0) as u32, rect.height.max(0) as u32)?;
+        let image = imageops::crop_imm(&self.image, (seen.x - moved.x) as u32, (seen.y - moved.y) as u32, seen.width as u32, seen.height as u32).to_image();
+        // (só ficou a margem transparente à volta da seta: não há rato nenhum à vista)
+        image.pixels().any(|p| p.0[3] > 0).then_some(Pointer { x: seen.x, y: seen.y, image })
+    }
+
+    /// A imagem com o rato por cima, como se via no ecrã (para a área de transferência e a miniatura).
+    pub fn drawn_on(&self, image: &RgbaImage) -> RgbaImage {
+        let mut out = image.clone();
+        imageops::overlay(&mut out, &self.image, self.x.into(), self.y.into());
+        out
+    }
+}
+
 /// O ambiente de trabalho no instante da captura.
 pub struct Frozen {
     pub monitors: Vec<FrozenMonitor>,
+    /// O rato e o ecrã onde estava. `None` se não se via, ou se não se conseguiu fotografar o ecrã sem ele.
+    pub pointer: Option<(usize, Pointer)>,
     pub windows: Vec<WindowBox>,
 }
 
 /// Fotografa todos os ecrãs e anota onde estão as janelas.
 pub fn freeze() -> Result<Frozen, String> {
+    // (o rato lê-se antes da fotografia, que demora um pouco)
+    #[cfg(target_os = "macos")]
+    let pointer = mac::pointer();
     let mut monitors = Vec::new();
+    let mut without_pointer = Vec::new();
     for m in xcap::Monitor::all().map_err(|e| format!("não foi possível ler os ecrãs: {e}"))? {
-        let image = m.capture_image().map_err(|e| format!("não foi possível capturar o ecrã: {e}"))?;
+        #[cfg(target_os = "macos")]
+        let clean = mac::screen_without_pointer(&m);
+        #[cfg(not(target_os = "macos"))]
+        let clean: Option<RgbaImage> = None;
+        without_pointer.push(clean.is_some());
+        let image = match clean {
+            Some(image) => image,
+            None => m.capture_image().map_err(|e| format!("não foi possível capturar o ecrã: {e}"))?,
+        };
         monitors.push(FrozenMonitor {
             x: m.x().map_err(|e| e.to_string())?,
             y: m.y().map_err(|e| e.to_string())?,
@@ -77,7 +119,12 @@ pub fn freeze() -> Result<Frozen, String> {
     if monitors.is_empty() {
         return Err("nenhum ecrã encontrado".into());
     }
-    Ok(Frozen { monitors, windows: visible_windows() })
+    #[cfg(target_os = "macos")]
+    let pointer = pointer.and_then(|p| p.on(&monitors)).filter(|(index, _)| without_pointer[*index]);
+    #[cfg(not(target_os = "macos"))]
+    let pointer = None;
+    let _ = without_pointer;
+    Ok(Frozen { monitors, pointer, windows: visible_windows() })
 }
 
 /// As janelas visíveis, da frente para trás. Se a lista falhar, a captura por região continua a funcionar.
@@ -115,6 +162,13 @@ impl Frozen {
                 Some(WindowBox { id: w.id, x: r.x, y: r.y, width: r.width, height: r.height, title: w.title.clone() })
             })
             .collect()
+    }
+
+    /// O rato dentro do recorte `rect` do ecrã `index`, com o canto medido a partir do recorte.
+    pub fn pointer_in(&self, index: usize, rect: PixelRect) -> Option<Pointer> {
+        let m = self.monitors.get(index)?;
+        let (at, pointer) = self.pointer.as_ref()?;
+        (*at == index).then(|| pointer.within(clamp(rect, m.width(), m.height())?))?
     }
 
     /// O recorte do ecrã congelado (`None` se o retângulo ficar vazio).
@@ -156,6 +210,11 @@ fn preview_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
 /// Guarda a imagem como captura nova (`Toth_AAAA-MM-DD_HH.MM.SS.capture`) na pasta das capturas:
 /// original imutável + `document.json` + miniatura. Devolve o caminho.
 pub fn save_new(folder: &Path, image: &RgbaImage, transparent_background: bool) -> Result<PathBuf, String> {
+    save_with_pointer(folder, image, transparent_background, None)
+}
+
+/// Como `save_new`, com o rato por cima da imagem como objeto à parte (move-se e apaga-se; o original fica sem ele).
+pub fn save_with_pointer(folder: &Path, image: &RgbaImage, transparent_background: bool, pointer: Option<&Pointer>) -> Result<PathBuf, String> {
     std::fs::create_dir_all(folder).map_err(|e| format!("não foi possível criar {}: {e}", folder.display()))?;
     let stamp = Local::now().format("%Y-%m-%d_%H.%M.%S").to_string();
     // Nome único: duas capturas no mesmo segundo não se podem juntar.
@@ -168,11 +227,76 @@ pub fn save_new(folder: &Path, image: &RgbaImage, transparent_background: bool) 
     let mut doc = CaptureDocument::new(image.width() as f64, image.height() as f64);
     doc.transparent_background = transparent_background;
     let mut entries = BTreeMap::new();
+    if let Some(p) = pointer {
+        let asset = format!("{POINTER_ASSET}{}.png", toth_core::Uuid::new_v4().hyphenated().to_string().to_uppercase());
+        entries.insert(format!("assets/{asset}"), encode_png(&p.image)?);
+        let shape = Shape::Image { origin: Point::new(p.x.into(), p.y.into()), width: p.image.width().into(), height: p.image.height().into(), asset };
+        doc.add_styled(shape, Style { line_visible: false, ..Style::default() });
+    }
     entries.insert(package::DOCUMENT_FILE.to_string(), package::encode(&doc).map_err(|e| e.to_string())?);
     entries.insert(package::ORIGINAL_FILE.to_string(), encode_png(image)?);
-    entries.insert(package::PREVIEW_FILE.to_string(), preview_png(image)?);
+    entries.insert(package::PREVIEW_FILE.to_string(), preview_png(&pointer.map_or_else(|| image.clone(), |p| p.drawn_on(image)))?);
     CaptureContainer::create_archive(&path, &entries).map_err(|e| format!("não foi possível gravar a captura: {e}"))?;
     Ok(path)
+}
+
+// ---- O ecrã sem o rato, e o rato à parte (macOS)
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::{FrozenMonitor, Pointer};
+    use image::RgbaImage;
+
+    unsafe extern "C" {
+        fn tm_screen_still(x: f64, y: f64, width: i32, height: i32, rgba: *mut u8) -> i32;
+        fn tm_pointer(x: *mut f64, y: *mut f64, hot_x: *mut f64, hot_y: *mut f64, width: *mut i32, height: *mut i32, rgba: *mut u8, capacity: i32) -> i32;
+    }
+
+    /// O rato como o sistema o dá: onde aponta, em pontos do ambiente de trabalho; a imagem e o ponto ativo dela em
+    /// píxeis do ecrã onde está.
+    pub struct SystemPointer {
+        at: (f64, f64),
+        hot: (f64, f64),
+        image: RgbaImage,
+    }
+
+    /// Fotografa um ecrã sem o rato. (A fotografia normal traz o rato colado aos píxeis quando é o sistema a
+    /// desenhá-lo por software: ponteiro aumentado, partilha de ecrã, alguns monitores.) `None` antes do macOS 14.
+    pub fn screen_without_pointer(m: &xcap::Monitor) -> Option<RgbaImage> {
+        let scale = f64::from(m.scale_factor().ok()?);
+        let (w, h) = ((f64::from(m.width().ok()?) * scale).round() as u32, (f64::from(m.height().ok()?) * scale).round() as u32);
+        let mut image = RgbaImage::new(w, h);
+        // SAFETY: o destino tem largura × altura × 4 bytes e vive durante a chamada.
+        let ok = unsafe { tm_screen_still(m.x().ok()?.into(), m.y().ok()?.into(), w as i32, h as i32, image.as_mut_ptr()) };
+        (ok == 1).then_some(image)
+    }
+
+    pub fn pointer() -> Option<SystemPointer> {
+        /// O lado maior que um ponteiro pode ter, em píxeis (o aumentado das opções de acessibilidade é bem menor).
+        const SIDE: i32 = 1024;
+        let mut rgba = vec![0u8; (SIDE * SIDE * 4) as usize];
+        let (mut at, mut hot, mut size) = ((0.0, 0.0), (0.0, 0.0), (0, 0));
+        // SAFETY: o destino tem `capacity` bytes; os outros são variáveis locais.
+        let ok = unsafe { tm_pointer(&mut at.0, &mut at.1, &mut hot.0, &mut hot.1, &mut size.0, &mut size.1, rgba.as_mut_ptr(), rgba.len() as i32) };
+        if ok != 1 {
+            return None;
+        }
+        rgba.truncate((size.0 * size.1 * 4) as usize);
+        Some(SystemPointer { at, hot, image: RgbaImage::from_raw(size.0 as u32, size.1 as u32, rgba)? })
+    }
+
+    impl SystemPointer {
+        /// Em que ecrã está e em que píxel dele (o canto dos ecrãs vem em pontos, as imagens em píxeis).
+        pub fn on(self, monitors: &[FrozenMonitor]) -> Option<(usize, Pointer)> {
+            let local = |m: &FrozenMonitor| ((self.at.0 - f64::from(m.x)) * m.scale, (self.at.1 - f64::from(m.y)) * m.scale);
+            let index = monitors.iter().position(|m| {
+                let (x, y) = local(m);
+                x >= 0.0 && y >= 0.0 && x < f64::from(m.width()) && y < f64::from(m.height())
+            })?;
+            let (x, y) = local(&monitors[index]);
+            Some((index, Pointer { x: (x - self.hot.0).round() as i32, y: (y - self.hot.1).round() as i32, image: self.image }))
+        }
+    }
 }
 
 // ---- Janela sozinha: cantos e sombra
@@ -485,6 +609,35 @@ mod tests {
         assert_eq!(&below[..3], &[0, 0, 0]);
         assert!(below[3] > above[3] && below[3] > 30 && below[3] <= 128, "sombra mais forte por baixo: {below:?} {above:?}");
         assert!(!looks_blank(&out) && looks_blank(&RgbaImage::from_pixel(50, 50, image::Rgba([0, 0, 0, 255]))));
+    }
+
+    #[test]
+    fn the_pointer_is_a_separate_object_cut_by_the_selection() {
+        let red = image::Rgba([255, 0, 0, 255]);
+        let pointer = Pointer { x: 95, y: 40, image: RgbaImage::from_pixel(20, 30, red) };
+        // todo dentro do recorte, cortado pela borda, e fora
+        let whole = pointer.within(PixelRect { x: 50, y: 20, width: 200, height: 200 }).unwrap();
+        assert_eq!((whole.x, whole.y, whole.image.dimensions()), (45, 20, (20, 30)));
+        let cut = pointer.within(PixelRect { x: 100, y: 0, width: 50, height: 50 }).unwrap();
+        assert_eq!((cut.x, cut.y, cut.image.dimensions()), (0, 40, (15, 10)));
+        assert!(pointer.within(PixelRect { x: 200, y: 0, width: 50, height: 50 }).is_none());
+        assert!(Pointer { x: 0, y: 0, image: RgbaImage::new(9, 9) }.within(PixelRect { x: 0, y: 0, width: 50, height: 50 }).is_none());
+
+        let dir = std::env::temp_dir().join(format!("toth-pointer-test-{}", std::process::id()));
+        let screen = RgbaImage::from_pixel(100, 80, image::Rgba([10, 20, 30, 255]));
+        let path = save_with_pointer(&dir, &screen, false, Some(&whole)).unwrap();
+        let container = CaptureContainer::open(&path).unwrap();
+        let doc = package::read(&container).unwrap();
+        assert_eq!(doc.annotations().len(), 1);
+        assert_eq!(doc.annotations()[0].shape.kind_name(), "Rato");
+        assert_eq!(doc.area(), toth_core::Rect::new(0.0, 0.0, 100.0, 80.0), "o rato não muda a área");
+        let Shape::Image { asset, .. } = &doc.annotations()[0].shape else { panic!() };
+        assert!(container.data(&format!("assets/{asset}")).is_some());
+        // o original fica sem o rato; a miniatura mostra-o
+        let read = |name: &str| image::load_from_memory(&container.data(name).unwrap()).unwrap().to_rgba8();
+        assert_eq!(read(package::ORIGINAL_FILE).get_pixel(50, 30).0, [10, 20, 30, 255]);
+        assert_eq!(*read(package::PREVIEW_FILE).get_pixel(50, 30), red);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

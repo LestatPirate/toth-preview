@@ -63,7 +63,7 @@ pub enum EditOp {
     EraseArea { rect: AreaRect, mask: Option<String> },
     /// Cortar faixa: tira a faixa `start…end` (horizontal: de lado a lado; senão de cima a baixo) e junta as duas
     /// partes. `asset` é a imagem do que estava depois da faixa, que sobe para o lugar dela.
-    CutOut { start: f64, end: f64, horizontal: bool, asset: String, zigzag: bool, style: Style },
+    CutOut { start: f64, end: f64, horizontal: bool, asset: String },
     /// Achata tudo numa só imagem (`asset`, o documento desenhado), do tamanho da área de trabalho.
     Flatten { asset: String },
     /// Linha ou seta: reta ↔ curva (a curva nasce dobrada para o lado; a reta perde a dobra).
@@ -321,7 +321,7 @@ fn apply_inner(doc: &mut CaptureDocument, op: &EditOp) -> Option<Vec<Uuid>> {
             doc.fit_area_to_content();
             Some(vec![id])
         }
-        EditOp::CutOut { start, end, horizontal, asset, zigzag, style } => {
+        EditOp::CutOut { start, end, horizontal, asset } => {
             let a = doc.area();
             let (lo, hi) = if *horizontal { (a.min_y(), a.max_y()) } else { (a.min_x(), a.max_x()) };
             let (b0, b1) = (start.round().max(lo), end.round().min(hi));
@@ -334,13 +334,12 @@ fn apply_inner(doc: &mut CaptureDocument, op: &EditOp) -> Option<Vec<Uuid>> {
             for id in gone {
                 doc.remove(id);
             }
-            let (erased, dest, tail_w, tail_h, seam) = if *horizontal {
+            let (erased, dest, tail_w, tail_h) = if *horizontal {
                 (
                     crate::geometry::Rect::new(a.min_x(), b0, a.width, a.max_y() - b0),
                     Point::new(a.min_x(), b0),
                     a.width,
                     a.max_y() - b1,
-                    Shape::Zigzag { from: Point::new(a.min_x(), b0), to: Point::new(a.max_x(), b0) },
                 )
             } else {
                 (
@@ -348,14 +347,10 @@ fn apply_inner(doc: &mut CaptureDocument, op: &EditOp) -> Option<Vec<Uuid>> {
                     Point::new(b0, a.min_y()),
                     a.max_x() - b1,
                     a.height,
-                    Shape::Zigzag { from: Point::new(b0, a.min_y()), to: Point::new(b0, a.max_y()) },
                 )
             };
             let mut created = vec![doc.add(Shape::Erase { origin: Point::new(erased.x, erased.y), width: erased.width, height: erased.height, mask: None }).id];
             created.push(doc.add_styled(Shape::Image { origin: dest, width: tail_w, height: tail_h, asset: asset.clone() }, Style { line_visible: false, ..Style::default() }).id);
-            if *zigzag {
-                created.push(doc.add_styled(seam, style.clone()).id);
-            }
             doc.group(&created.iter().copied().collect());
             // (a área encolhe sozinha: a faixa apagada ao fundo, sem nada por cima, deixa de contar como conteúdo)
             Some(created)

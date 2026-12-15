@@ -271,8 +271,6 @@ pub fn cut_out(request: Request, state: State<AppState>) -> Result<EditorView, S
     let pixels = pixels_of(&request)?;
     let (start, end): (f64, f64) = (header(&request, "start")?, header(&request, "end")?);
     let horizontal = header::<u8>(&request, "horizontal")? == 1;
-    let zigzag = header::<u8>(&request, "zigzag")? == 1;
-    let style: Style = json_header(&request, "style")?;
     let mut guard = state.session.lock().unwrap();
     let session = guard.as_mut().ok_or("nenhuma captura aberta")?;
     let a = session.edit.document().area();
@@ -283,10 +281,10 @@ pub fn cut_out(request: Request, state: State<AppState>) -> Result<EditorView, S
     }
     let tail = if horizontal { Rect::new(a.min_x(), b1, a.width, a.max_y() - b1) } else { Rect::new(b1, a.min_y(), a.max_x() - b1, a.height) };
     let asset = store_image(session, &selection_image(&pixels, &AreaMask::rect(tail)))?;
-    perform(session, &EditOp::CutOut { start, end, horizontal, asset, zigzag, style })
+    perform(session, &EditOp::CutOut { start, end, horizontal, asset })
 }
 
-/// Cortar faixa, segundo passo: o resultado (com a linha de corte e as anotações que havia) passa a ser uma imagem
+/// Cortar faixa, segundo passo: o resultado (com as anotações que havia) passa a ser uma imagem
 /// só. Faz parte do mesmo passo de desfazer do corte. O corpo é o PNG do documento desenhado.
 #[tauri::command]
 pub fn flatten(request: Request, state: State<AppState>) -> Result<EditorView, String> {

@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { checkUpdates, confirmAndUninstall, showLatestCrash } from "./extras";
 import { L } from "./i18n";
+import { isMac } from "./platform";
 
 export interface KeyCombo {
   ctrl: boolean;
@@ -23,6 +24,7 @@ interface SettingsView {
   defaultShortcutShown: string;
   shortcutIsDefault: boolean;
   windowShadow: boolean;
+  capturePointer: boolean;
   folder: string;
   folderShown: string;
   folderIsDefault: boolean;
@@ -111,6 +113,8 @@ function show(message: string | null = null): void {
   $("prefs-folder").title = settings.folder;
   $<HTMLButtonElement>("prefs-folder-reset").disabled = settings.folderIsDefault;
   $<HTMLInputElement>("prefs-shadow").checked = settings.windowShadow;
+  $<HTMLInputElement>("prefs-pointer").checked = settings.capturePointer;
+  $("prefs-pointer-section").hidden = !isMac;
   for (const b of $("prefs-language").querySelectorAll<HTMLButtonElement>("button")) {
     b.setAttribute("aria-pressed", String(b.dataset.language === settings.language));
   }
@@ -297,6 +301,14 @@ export function initPrefs(h: PrefsHost): void {
   $("prefs-shadow").addEventListener("change", async () => {
     try {
       settings = await invoke<SettingsView>("set_window_shadow", { on: $<HTMLInputElement>("prefs-shadow").checked });
+    } catch (err) {
+      host.showError(String(err));
+    }
+    show();
+  });
+  $("prefs-pointer").addEventListener("change", async () => {
+    try {
+      settings = await invoke<SettingsView>("set_capture_pointer", { on: $<HTMLInputElement>("prefs-pointer").checked });
     } catch (err) {
       host.showError(String(err));
     }

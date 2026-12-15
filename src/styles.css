@@ -363,6 +363,10 @@ button:disabled {
   text-align: center;
 }
 
+.statusbar .copied {
+  color: var(--slider-start);
+}
+
 .statusbar .size {
   text-align: right;
   color: var(--muted);

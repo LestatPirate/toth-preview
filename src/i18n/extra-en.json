@@ -197,5 +197,10 @@
   "Nome (Z–A)": "Name (Z–A)",
   "Tamanho das miniaturas (no máximo, uma por linha)": "Thumbnail size (at most, one per row)",
   "Vídeos": "Videos",
-  "Tipo": "Type"
+  "Tipo": "Type",
+  "Imagem copiada": "Image copied",
+  "Não foi possível copiar a imagem": "Could not copy the image",
+  "Rato": "Pointer",
+  "Incluir o rato na captura": "Include the pointer in captures",
+  "O rato entra como um objeto à parte, por cima da imagem: pode ser movido ou apagado.": "The pointer comes in as a separate object on top of the image: you can move it or delete it."
 }

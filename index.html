@@ -327,7 +327,6 @@
 
         <section id="cutout-panel" hidden>
           <h2>Cortar faixa</h2>
-          <label class="row"><input id="cutout-zigzag" type="checkbox" /> Linha de corte em ziguezague</label>
           <p class="note-small">Arraste de cima para baixo para marcar uma faixa de lado a lado (ou da esquerda para a direita, de cima a baixo). Ao largar, a faixa desaparece e as duas partes juntam-se; a área encolhe.</p>
         </section>
 
@@ -444,6 +443,7 @@
         <button id="zoom-fit" type="button" title="Ajustar à janela (Ctrl+0)">Ajustar</button>
       </span>
       <span class="status-right">
+        <span id="copied" class="copied" role="status" hidden>Imagem copiada</span>
         <span id="size" class="size"></span>
         <button id="strip-toggle" type="button">Biblioteca</button>
       </span>
@@ -537,6 +537,11 @@
             <h3>Janelas</h3>
             <label class="prefs-row"><input id="prefs-shadow" type="checkbox" /> Incluir a sombra ao capturar uma janela</label>
             <p class="note-small">A janela sugerida no seletor (Enter, ou clique e capturar) sai com a sombra à volta, em fundo transparente. Desligado, sai ao tamanho exato da janela.</p>
+          </section>
+          <section id="prefs-pointer-section" hidden>
+            <h3>Rato</h3>
+            <label class="prefs-row"><input id="prefs-pointer" type="checkbox" /> Incluir o rato na captura</label>
+            <p class="note-small">O rato entra como um objeto à parte, por cima da imagem: pode ser movido ou apagado.</p>
           </section>
           <section>
             <h3>Ícone da aplicação</h3>

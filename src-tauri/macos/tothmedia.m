@@ -922,3 +922,142 @@ void tm_audio_stop(void *handle) {
                       });
     }
 }
+
+// ---- Área de transferência
+
+/// Quantas vezes a área de transferência mudou (não lê o que lá está).
+int64_t tm_clipboard_serial(void) {
+    @autoreleasepool {
+        return (int64_t)NSPasteboard.generalPasteboard.changeCount;
+    }
+}
+
+// ---- Fotografia do ecrã sem o rato, e o rato à parte
+
+/// Fotografa, sem o rato, o ecrã cujo canto está em `(x, y)` (pontos do ambiente de trabalho), com `width` × `height`
+/// píxeis, para `rgba`. 0 se não conseguiu (antes do macOS 14 não há como).
+int tm_screen_still(double x, double y, int width, int height, uint8_t *rgba) {
+    @autoreleasepool {
+        // (a classe só existe a partir do macOS 14: procura-se pelo nome, para a app abrir nos anteriores)
+        id shooter = NSClassFromString(@"SCScreenshotManager");
+        if (!shooter) return 0;
+        char *problem = NULL;
+        SCShareableContent *content = shareable_content(&problem);
+        free(problem);
+        if (!content) return 0;
+        SCDisplay *display = nil;
+        for (SCDisplay *candidate in content.displays) {
+            if (CGRectContainsPoint(CGDisplayBounds(candidate.displayID), CGPointMake(x + 1, y + 1))) display = candidate;
+        }
+        if (!display) return 0;
+        SCStreamConfiguration *configuration = [SCStreamConfiguration new];
+        configuration.width = (size_t)width;
+        configuration.height = (size_t)height;
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA;
+        configuration.showsCursor = NO;
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+        __block CGImageRef image = NULL;
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+        [shooter captureImageWithFilter:filter
+                          configuration:configuration
+                      completionHandler:^(CGImageRef shot, NSError *error) {
+                          if (shot) image = CGImageRetain(shot);
+                          dispatch_semaphore_signal(done);
+                      }];
+#pragma clang diagnostic pop
+        if (!wait_for(done, 5) || !image) return 0;
+        int ok = 0;
+        if (CGImageGetWidth(image) == (size_t)width && CGImageGetHeight(image) == (size_t)height && CGImageGetBitsPerPixel(image) == 32) {
+            CFDataRef data = CGDataProviderCopyData(CGImageGetDataProvider(image));
+            size_t row = CGImageGetBytesPerRow(image);
+            if (data && (size_t)CFDataGetLength(data) >= row * (size_t)(height - 1) + (size_t)width * 4) {
+                const uint8_t *base = CFDataGetBytePtr(data);
+                for (int line = 0; line < height; line++) {
+                    const uint8_t *from = base + (size_t)line * row;
+                    uint8_t *to = rgba + (size_t)line * (size_t)width * 4;
+                    for (int i = 0; i < width; i++, from += 4, to += 4) {
+                        to[0] = from[2];
+                        to[1] = from[1];
+                        to[2] = from[0];
+                        to[3] = 255;
+                    }
+                }
+                ok = 1;
+            }
+            if (data) CFRelease(data);
+        }
+        CGImageRelease(image);
+        return ok;
+    }
+}
+
+/// O rato agora: onde aponta (`x`, `y`, em pontos do ambiente de trabalho) e a imagem dele (RGBA, sem cor
+/// pré-multiplicada) com o ponto ativo, em píxeis do ecrã onde está. 0 se não se vê ou não se conseguiu ler.
+int tm_pointer(double *x, double *y, double *hot_x, double *hot_y, int *width, int *height, uint8_t *rgba, int capacity) {
+    __block NSImage *picture = nil;
+    __block NSPoint hot = NSZeroPoint;
+    __block CGPoint at = CGPointZero;
+    __block BOOL visible = NO;
+    void (^read)(void) = ^{
+        visible = CGCursorIsVisible();
+        NSCursor *cursor = NSCursor.currentSystemCursor;
+        picture = cursor.image;
+        hot = cursor.hotSpot;
+        CGEventRef event = CGEventCreate(NULL);
+        if (event) {
+            at = CGEventGetLocation(event);
+            CFRelease(event);
+        }
+    };
+    @autoreleasepool {
+        if (NSThread.isMainThread) {
+            read();
+        } else {
+            dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                read();
+                dispatch_semaphore_signal(done);
+            });
+            if (!wait_for(done, 1)) return 0;
+        }
+        if (!visible || !picture || picture.size.width <= 0 || picture.size.height <= 0) return 0;
+        CGFloat scale = 1;
+        CGDirectDisplayID display = 0;
+        uint32_t found = 0;
+        if (CGGetDisplaysWithPoint(at, 1, &display, &found) != kCGErrorSuccess || found == 0) return 0;
+        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
+        if (mode) {
+            if (CGDisplayModeGetWidth(mode) > 0) scale = (CGFloat)CGDisplayModeGetPixelWidth(mode) / (CGFloat)CGDisplayModeGetWidth(mode);
+            CGDisplayModeRelease(mode);
+        }
+        int w = (int)ceil(picture.size.width * scale), h = (int)ceil(picture.size.height * scale);
+        if (w < 1 || h < 1 || w > 4096 || h > 4096 || w * h * 4 > capacity) return 0;
+        memset(rgba, 0, (size_t)w * (size_t)h * 4);
+        CGColorSpaceRef colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef context = CGBitmapContextCreate(rgba, (size_t)w, (size_t)h, 8, (size_t)w * 4, colors, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(colors);
+        if (!context) return 0;
+        // (encostado ao canto de cima, ao tamanho exato, para o ponto ativo cair no sítio)
+        CGFloat pw = picture.size.width * scale, ph = picture.size.height * scale;
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:context flipped:NO];
+        NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationHigh;
+        [picture drawInRect:NSMakeRect(0, h - ph, pw, ph) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+        [NSGraphicsContext restoreGraphicsState];
+        CGContextRelease(context);
+        for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
+            uint8_t *p = rgba + i * 4;
+            if (p[3] == 0 || p[3] == 255) continue;
+            for (int c = 0; c < 3; c++) p[c] = (uint8_t)MIN(255, (p[c] * 255 + p[3] / 2) / p[3]);
+        }
+        *x = at.x;
+        *y = at.y;
+        *hot_x = hot.x * scale;
+        *hot_y = hot.y * scale;
+        *width = w;
+        *height = h;
+        return 1;
+    }
+}

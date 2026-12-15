@@ -450,6 +450,7 @@ pub struct SettingsView {
     default_shortcut_shown: String,
     shortcut_is_default: bool,
     window_shadow: bool,
+    capture_pointer: bool,
     folder: String,
     folder_shown: String,
     folder_is_default: bool,
@@ -491,6 +492,7 @@ fn settings_view(app: &AppHandle) -> Result<SettingsView, String> {
         shortcut_is_default: s.capture_shortcut == KeyCombo::default(),
         shortcut: s.capture_shortcut,
         window_shadow: s.capture_window_shadow,
+        capture_pointer: s.capture_pointer,
         folder_shown: short_path(app, &folder),
         folder: folder.to_string_lossy().into_owned(),
         folder_is_default: s.capture_folder.is_none(),
@@ -511,6 +513,17 @@ pub fn set_window_shadow(on: bool, app: AppHandle, state: State<AppState>) -> Re
     let snapshot = {
         let mut s = state.settings.lock().unwrap();
         s.capture_window_shadow = on;
+        s.clone()
+    };
+    store(&app, &snapshot)?;
+    settings_view(&app)
+}
+
+#[tauri::command]
+pub fn set_capture_pointer(on: bool, app: AppHandle, state: State<AppState>) -> Result<SettingsView, String> {
+    let snapshot = {
+        let mut s = state.settings.lock().unwrap();
+        s.capture_pointer = on;
         s.clone()
     };
     store(&app, &snapshot)?;

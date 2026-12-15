@@ -47,6 +47,7 @@ impl Shape {
             Shape::Highlight { .. } => "Marcador",
             Shape::Blur { .. } => "Pixelização",
             Shape::Gaussian { .. } => "Blur",
+            Shape::Image { asset, .. } if asset.starts_with(crate::model::POINTER_ASSET) => "Rato",
             Shape::Image { .. } => "Imagem",
             Shape::Callout { .. } => "Balão",
             Shape::Stamp { .. } => "Carimbo",

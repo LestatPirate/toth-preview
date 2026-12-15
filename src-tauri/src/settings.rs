@@ -127,6 +127,8 @@ pub struct Settings {
     pub capture_shortcut: KeyCombo,
     /// Capturar uma janela com a sombra à volta, em fundo transparente.
     pub capture_window_shadow: bool,
+    /// O rato entra na captura, como objeto à parte (só macOS).
+    pub capture_pointer: bool,
     /// «Só uma linha» na janela do texto capturado.
     pub text_capture_single_line: bool,
     /// Idioma da app: `system`, `pt` ou `en`.
@@ -155,7 +157,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { capture_folder: None, capture_shortcut: KeyCombo::default(), capture_window_shadow: true,
+        Settings { capture_folder: None, capture_shortcut: KeyCombo::default(), capture_window_shadow: true, capture_pointer: true,
             text_capture_single_line: false,
             language: "system".into(),
             app_icon: "original".into(),
