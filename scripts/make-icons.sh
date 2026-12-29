@@ -2,7 +2,7 @@
 # Copyright © 2026 Alex Felizardo.
 # Licença MIT: ver LICENSE. MIT License: see LICENSE.
 #
-# Gera o ícone oficial em todos os tamanhos (só macOS): a pedra gravada (scripts/make-icon.swift), com
+# Gera o ícone oficial em todos os tamanhos (só macOS): a pedra gravada, sem textura (scripts/make-icon.swift), com
 # contorno médio a partir de 256 px e forte de 48 a 150 px (para não ficar borrada), e, até 32 px, a versão
 # simplificada (src-tauri/icons/src/pequeno.svg), que é a que se lê nesses tamanhos.
 set -euo pipefail
@@ -13,8 +13,13 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 swiftc -O scripts/make-icon.swift -o "$TMP/make-icon"
-"$TMP/make-icon" "$TMP/grande.png" 5
-"$TMP/make-icon" "$TMP/medio.png" 9
+"$TMP/make-icon" "$TMP/grande.png" 5 liso
+"$TMP/make-icon" "$TMP/medio.png" 9 liso
+# (a versão com textura, para o README, o site e a divulgação: não entra na app)
+mkdir -p docs/brand
+"$TMP/make-icon" "$TMP/textura.png" 5
+cp "$TMP/textura.png" docs/brand/TothPreview.png
+sips -z 256 256 "$TMP/textura.png" --out docs/brand/TothPreview-256.png >/dev/null
 npx tauri icon "$TMP/grande.png" -o "$TMP/grande" >/dev/null 2>&1
 npx tauri icon "$TMP/medio.png" -o "$TMP/medio" >/dev/null 2>&1
 npx tauri icon src-tauri/icons/src/pequeno.svg -o "$TMP/pequeno" >/dev/null 2>&1
@@ -58,5 +63,6 @@ PY
 
 # as imagens que a app usa a correr (barra de tarefas do Windows e Preferências: vêem-se pequenas, contorno forte)
 sips -z 512 512 "$TMP/medio.png" --out src-tauri/appicons/original.png >/dev/null
+sips -z 64 64 "$TMP/medio.png" --out src-tauri/appicons/original-menu.png >/dev/null
 sips -z 64 64 "$TMP/pequeno/icon.png" --out src-tauri/appicons/original-small.png >/dev/null
 echo "ícones gerados"

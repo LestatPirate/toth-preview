@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/brand/TothPreview-256.png" width="128" alt="Toth Preview"></p>
+
 # Toth Preview (Beta)
 
 > **Versão Beta.** Está em desenvolvimento e pode ter falhas: experimente à vontade, mas não conte com ela para trabalho que não possa perder. Problemas e sugestões: [Issues](https://github.com/LestatPirate/toth-preview/issues).

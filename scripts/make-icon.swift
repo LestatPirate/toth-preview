@@ -3,7 +3,8 @@
 //
 // O ícone oficial da app: a figura de Toth gravada numa parede de arenito, com tinta gasta (o mesmo estilo das outras
 // apps do autor). Sem imagens externas, a não ser a figura (`src-tauri/icons/src/TothLogo.png`).
-// Uso: swiftc -O scripts/make-icon.swift -o /tmp/make-icon && /tmp/make-icon <saída.png de 1024>
+// Duas versões: com textura (grão, manchas e tinta gasta: README, site, divulgação) e lisa (a da app).
+// Uso: swiftc -O scripts/make-icon.swift -o /tmp/make-icon && /tmp/make-icon <saída.png de 1024> <contorno> [liso]
 // (chamado por scripts/make-icons.sh, que gera todos os tamanhos)
 import AppKit
 
@@ -11,6 +12,8 @@ let N = 1024
 let out = CommandLine.arguments[1]
 /// A largura do contorno escuro da figura, em píxeis de 1024: maior para os tamanhos pequenos, onde se perdia.
 let outline = CommandLine.arguments.count > 2 ? Int(CommandLine.arguments[2])! : 4
+/// Sem textura nenhuma: pedra de uma só cor e tinta inteira.
+let plain = CommandLine.arguments.contains("liso")
 
 // MARK: ruído
 func hash(_ x: Int, _ y: Int, _ s: Int) -> Float {
@@ -45,7 +48,7 @@ func poly(_ ctx: CGContext, _ pts: [CGPoint]) { ctx.addLines(between: pts); ctx.
 let logo = NSImage(contentsOfFile: "src-tauri/icons/src/TothLogo.png")!
 // a figura: o que no desenho original é branco fica escavado
 let side: CGFloat = 836
-    let art = mask { c in
+    let drawn = mask { c in
         c.translateBy(x: 0, y: CGFloat(N)); c.scaleBy(x: 1, y: -1)
         c.addPath(CGPath(roundedRect: CGRect(x: 176, y: 176, width: 672, height: 672), cornerWidth: 112, cornerHeight: 112, transform: nil)); c.clip()
         NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
@@ -62,6 +65,8 @@ let side: CGFloat = 836
         poly(c, [CGPoint(x: 60, y: 226), CGPoint(x: 80, y: 130), CGPoint(x: 125, y: 80), CGPoint(x: 190, y: 62), CGPoint(x: 248, y: 78), CGPoint(x: 222, y: 90), CGPoint(x: 197, y: 112), CGPoint(x: 189, y: 150), CGPoint(x: 178, y: 196), CGPoint(x: 172, y: 262), CGPoint(x: 100, y: 214)]); c.fillPath()
         c.setFillColor(gray: 0, alpha: 1); c.fill(CGRect(x: 317, y: 190, width: 34, height: 26)); c.fill(CGRect(x: 280, y: 286, width: 28, height: 20))
     }
+// (o fundo do desenho não é preto puro: sem isto via-se, na versão lisa, um arco ténue onde ele é recortado)
+let art = drawn.map { plain && $0 < 0.12 ? 0 : $0 }
 let star = (0..<N * N).map { paint[$0] > 0.5 ? 0 : art[$0] }, bow = (0..<N * N).map { paint[$0] > 0.5 ? art[$0] : 0 }
 let frame = mask { c in
     c.setLineWidth(11)
@@ -99,7 +104,7 @@ let line = (0..<N * N).map { smooth(0.10, 0.34, near[$0]) * (1 - figure[$0]) }
 var height = [Float](repeating: 0, count: N * N)
 for y in 0..<N { for x in 0..<N {
     let i = y * N + x, fx = Float(x), fy = Float(y)
-    let grain = fbm(fx, fy, cell: 3, octaves: 2, seed: 7) * 0.9 + fbm(fx, fy, cell: 40, octaves: 3, seed: 11) * 2.2
+    let grain = plain ? 0 : fbm(fx, fy, cell: 3, octaves: 2, seed: 7) * 0.9 + fbm(fx, fy, cell: 40, octaves: 3, seed: 11) * 2.2
     height[i] = 9 * tileEdge[i] - 8 * carveSoft[i] + grain
 } }
 
@@ -120,13 +125,13 @@ for y in 1..<(N - 1) { for x in 1..<(N - 1) {
     var bright = min(max(1 + (shade - flat) * 1.5, 0.62), 1.30)
     // arenito
     let tone = fbm(fx, fy, cell: 160, octaves: 4, seed: 3), fine = fbm(fx, fy, cell: 2, octaves: 1, seed: 5)
-    var col = mix(sandDark, sandLight, min(max(tone * 1.25 - 0.1, 0), 1))
-    let strata = 0.04 * sin(fy * 0.045 + tone * 6)
+    var col = mix(sandDark, sandLight, plain ? 0.72 : min(max(tone * 1.25 - 0.1, 0), 1))
+    let strata = plain ? 0 : 0.04 * sin(fy * 0.045 + tone * 6)
     col = (col.0 + strata, col.1 + strata, col.2 + strata)
-    let pit = smooth(0.74, 0.82, fbm(fx, fy, cell: 9, octaves: 2, seed: 21)); bright *= 1 - 0.20 * pit
-    bright *= 1 + (fine - 0.5) * 0.14
+    let pit = smooth(0.74, 0.82, fbm(fx, fy, cell: 9, octaves: 2, seed: 21)); if !plain { bright *= 1 - 0.20 * pit }
+    if !plain { bright *= 1 + (fine - 0.5) * 0.14 }
     // pigmento desgastado nas ranhuras
-    let wear = smooth(0.16, 0.46, fbm(fx, fy, cell: 30, octaves: 3, seed: 33))
+    let wear = plain ? 1.1 : smooth(0.16, 0.46, fbm(fx, fy, cell: 30, octaves: 3, seed: 33))
     let pig = wear * 0.80
     col = mix(col, gold, star[i] * pig); col = mix(col, blue, bow[i] * pig); col = mix(col, rust, frame[i] * pig * 0.65)
     col = mix(col, ink, line[i] * 0.88)

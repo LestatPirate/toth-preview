@@ -22,8 +22,11 @@ const BUILT_IN: [(&str, &str, &[u8]); 6] = [
     // (o ícone original até à 0.8.0)
     ("Classic", "Clássico", include_bytes!("../appicons/Classic.png")),
 ];
-/// O ícone original simplificado, para onde se vê pequeno (barra de menus, área de notificação, barra de título):
-/// a pedra gravada não se lê até aos 32 px. Os dois geram-se com `scripts/make-icons.sh`.
+/// O ícone original para onde se vê pequeno. Na barra de menus do Mac, a figura completa (pedido do autor); no Windows
+/// (área de notificação e barra de título, 16 px) um desenho simplificado, porque a figura não se lê. Geram-se com `scripts/make-icons.sh`.
+#[cfg(target_os = "macos")]
+const ORIGINAL_SMALL: &[u8] = include_bytes!("../appicons/original-menu.png");
+#[cfg(not(target_os = "macos"))]
 const ORIGINAL_SMALL: &[u8] = include_bytes!("../appicons/original-small.png");
 const CUSTOM: &str = "custom";
 /// Lado da imagem personalizada e a parte dele que o corpo do ícone ocupa (como na grelha de ícones do macOS).
