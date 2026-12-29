@@ -9,6 +9,8 @@ import AppKit
 
 let N = 1024
 let out = CommandLine.arguments[1]
+/// A largura do contorno escuro da figura, em píxeis de 1024: maior para os tamanhos pequenos, onde se perdia.
+let outline = CommandLine.arguments.count > 2 ? Int(CommandLine.arguments[2])! : 4
 
 // MARK: ruído
 func hash(_ x: Int, _ y: Int, _ s: Int) -> Float {
@@ -89,12 +91,16 @@ func blur(_ src: [Float], _ r: Int) -> [Float] {
 
 // MARK: altura, luz e cor
 let carve = (0..<N * N).map { max(star[$0], bow[$0], frame[$0]) }
-let carveSoft = blur(carve, 3), tileEdge = blur(tile, 7), tileVign = blur(tile, 70)
+let carveSoft = blur(carve, 2), tileEdge = blur(tile, 7), tileVign = blur(tile, 70)
+// o contorno: a faixa logo por fora do que está escavado (e os riscos entre as partes da figura, que ficam cheios)
+let figure = (0..<N * N).map { max(star[$0], bow[$0]) }
+let near = blur(figure, outline)
+let line = (0..<N * N).map { smooth(0.10, 0.34, near[$0]) * (1 - figure[$0]) }
 var height = [Float](repeating: 0, count: N * N)
 for y in 0..<N { for x in 0..<N {
     let i = y * N + x, fx = Float(x), fy = Float(y)
     let grain = fbm(fx, fy, cell: 3, octaves: 2, seed: 7) * 0.9 + fbm(fx, fy, cell: 40, octaves: 3, seed: 11) * 2.2
-    height[i] = 9 * tileEdge[i] - 6 * carveSoft[i] + grain
+    height[i] = 9 * tileEdge[i] - 8 * carveSoft[i] + grain
 } }
 
 let light: (Float, Float, Float) = { let l = (Float(-0.62), Float(-0.62), Float(0.48)); let n = sqrt(l.0 * l.0 + l.1 * l.1 + l.2 * l.2); return (l.0 / n, l.1 / n, l.2 / n) }()
@@ -103,6 +109,7 @@ func smooth(_ a: Float, _ b: Float, _ x: Float) -> Float { let t = min(max((x - 
 
 let sandDark: (Float, Float, Float) = (0.69, 0.55, 0.37), sandLight: (Float, Float, Float) = (0.90, 0.78, 0.57)
 let gold: (Float, Float, Float) = (0.82, 0.60, 0.17), blue: (Float, Float, Float) = (0.18, 0.46, 0.60), rust: (Float, Float, Float) = (0.62, 0.30, 0.16)
+let ink: (Float, Float, Float) = (0.20, 0.11, 0.05)
 let flat = light.2
 var rgba = [UInt8](repeating: 0, count: N * N * 4)
 for y in 1..<(N - 1) { for x in 1..<(N - 1) {
@@ -122,6 +129,7 @@ for y in 1..<(N - 1) { for x in 1..<(N - 1) {
     let wear = smooth(0.16, 0.46, fbm(fx, fy, cell: 30, octaves: 3, seed: 33))
     let pig = wear * 0.80
     col = mix(col, gold, star[i] * pig); col = mix(col, blue, bow[i] * pig); col = mix(col, rust, frame[i] * pig * 0.65)
+    col = mix(col, ink, line[i] * 0.88)
     let occ = 1 - 0.12 * carveSoft[i]
     bright *= occ
     // bordas e vinheta

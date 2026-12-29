@@ -105,8 +105,12 @@ mod dock {
         let _ = app.run_on_main_thread(move || {
             let Some(mtm) = MainThreadMarker::new() else { return };
             let Some(image) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png)) else { return };
-            // SAFETY: na linha principal, com uma imagem válida.
-            unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+            // (o original é o ícone do pacote, que tem um desenho próprio para cada tamanho: `None` volta a ele. Fora de um
+            // pacote, em desenvolvimento, não há outro e usa-se a imagem)
+            let from_bundle = original && bundle().is_some();
+            // SAFETY: na linha principal, com uma imagem válida (ou nenhuma).
+            let show = || unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(if from_bundle { None } else { Some(&image) }) };
+            show();
             if !to_bundle {
                 return;
             }
@@ -120,6 +124,8 @@ mod dock {
                     let url = NSURL::fileURLWithPath(&path);
                     // SAFETY: um NSURL é também um CFURL; fica vivo durante a chamada.
                     unsafe { LSRegisterURL(objc2::rc::Retained::as_ptr(&url).cast(), 1) };
+                    // (outra vez, já sem o ícone personalizado que o pacote tinha)
+                    show();
                 }
             }
         });

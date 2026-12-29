@@ -89,5 +89,9 @@ else
   echo "==> a mesma assinatura de antes: as permissões mantêm-se"
 fi
 
+# (para o Finder e a Dock irem buscar o ícone, se mudou: sem isto mostram o que têm guardado)
+touch "$APP"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" || true
+
 open "$APP"
 echo "==> instalado e aberto"
