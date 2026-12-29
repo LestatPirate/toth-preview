@@ -13,13 +13,18 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, State};
 
 /// As variantes que vêm com a app: identificador, nome a mostrar e a imagem (512×512).
-const BUILT_IN: [(&str, &str, &[u8]); 5] = [
+const BUILT_IN: [(&str, &str, &[u8]); 6] = [
     ("original", "Original", include_bytes!("../appicons/original.png")),
     ("Aurora", "Aurora", include_bytes!("../appicons/Aurora.png")),
     ("Night", "Noite", include_bytes!("../appicons/Night.png")),
     ("Indigo", "Índigo", include_bytes!("../appicons/Indigo.png")),
     ("Teal", "Petróleo", include_bytes!("../appicons/Teal.png")),
+    // (o ícone original até à 0.8.0)
+    ("Classic", "Clássico", include_bytes!("../appicons/Classic.png")),
 ];
+/// O ícone original simplificado, para onde se vê pequeno (barra de menus, área de notificação, barra de título):
+/// a pedra gravada não se lê até aos 32 px. Os dois geram-se com `scripts/make-icons.sh`.
+const ORIGINAL_SMALL: &[u8] = include_bytes!("../appicons/original-small.png");
 const CUSTOM: &str = "custom";
 /// Lado da imagem personalizada e a parte dele que o corpo do ícone ocupa (como na grelha de ícones do macOS).
 const SIDE: u32 = 1024;
@@ -48,12 +53,14 @@ pub fn apply(app: &AppHandle) {
 fn apply_choice(app: &AppHandle, chosen: bool) {
     let id = app.state::<AppState>().settings.lock().unwrap().app_icon.clone();
     let png = icon_png(app, &id);
-    let Ok(icon) = tauri::image::Image::from_bytes(&png) else { return };
+    let is_original = !BUILT_IN.iter().skip(1).any(|(known, _, _)| *known == id) && !(id == CUSTOM && custom_path(app).is_ok_and(|p| p.exists()));
+    let small = is_original.then_some(ORIGINAL_SMALL);
+    let Ok(icon) = tauri::image::Image::from_bytes(small.unwrap_or(&png)) else { return };
     for (_, window) in app.webview_windows() {
         let _ = window.set_icon(icon.clone());
     }
     #[cfg(windows)]
-    taskbar::apply(app, &png);
+    taskbar::apply(app, &png, small);
     #[cfg(target_os = "macos")]
     {
         // ao abrir: se o pacote foi substituído (uma atualização) e perdeu o ícone escolhido, volta a pô-lo
@@ -142,11 +149,12 @@ mod taskbar {
     const SIDE: u32 = 256;
 
     /// Um ficheiro .ico com a imagem em vários tamanhos (cada um guardado em PNG).
-    pub fn ico(image: &image::RgbaImage) -> Vec<u8> {
+    /// `small`: o desenho simplificado, se houver, para os tamanhos até 32.
+    pub fn ico(image: &image::RgbaImage, small: Option<&image::RgbaImage>) -> Vec<u8> {
         const SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
         let pngs: Vec<Vec<u8>> = SIZES
             .iter()
-            .filter_map(|&s| crate::capture::encode_png(&image::imageops::resize(image, s, s, image::imageops::FilterType::Lanczos3)).ok())
+            .filter_map(|&s| crate::capture::encode_png(&image::imageops::resize(small.filter(|_| s <= 32).unwrap_or(image), s, s, image::imageops::FilterType::Lanczos3)).ok())
             .collect();
         let mut out = vec![0, 0, 1, 0, pngs.len() as u8, 0];
         let mut offset = 6 + 16 * pngs.len();
@@ -208,11 +216,11 @@ mod taskbar {
 
     /// Diz ao Windows que ícone mostrar para esta app fora da janela: nos atalhos (é o ícone deles que a barra de
     /// tarefas usa quando a app está fixada) e, na janela principal, o que fixar: esta app, com o ícone escolhido.
-    fn set_pin_identity(app: &AppHandle, image: &image::RgbaImage) -> Option<()> {
+    fn set_pin_identity(app: &AppHandle, image: &image::RgbaImage, small: Option<&image::RgbaImage>) -> Option<()> {
         let hwnd = app.get_webview_window("main")?.hwnd().ok()?;
         let exe = std::env::current_exe().ok()?;
         // (um nome por imagem: o Windows guarda os ícones em memória pelo caminho do ficheiro)
-        let data = ico(image);
+        let data = ico(image, small);
         let stamp: String = { use sha2::Digest; sha2::Sha256::digest(&data).iter().take(4).map(|b| format!("{b:02x}")).collect() };
         let folder = crate::desk::settings_path(app).ok()?.parent()?.to_path_buf();
         let file = folder.join(format!("AppIcon-Taskbar-{stamp}.ico"));
@@ -249,13 +257,14 @@ mod taskbar {
         Some(())
     }
 
-    pub fn apply(app: &AppHandle, png: &[u8]) {
+    pub fn apply(app: &AppHandle, png: &[u8], small: Option<&[u8]>) {
         let Ok(image) = image::load_from_memory(png) else { return };
         let image = image.to_rgba8();
+        let simple = small.and_then(|data| image::load_from_memory(data).ok()).map(|i| i.to_rgba8());
         if !app.state::<crate::AppState>().startup.testing() {
             let (handle, copy) = (app.clone(), image.clone());
             let _ = app.run_on_main_thread(move || {
-                let _ = set_pin_identity(&handle, &copy);
+                let _ = set_pin_identity(&handle, &copy, simple.as_ref());
             });
         }
         let small = image::imageops::resize(&image, SIDE, SIDE, image::imageops::FilterType::Lanczos3);

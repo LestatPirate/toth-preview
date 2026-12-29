@@ -211,5 +211,6 @@
   "Onde começa a faixa, a contar do topo (ou da esquerda) da imagem": "Where the band starts, counting from the top (or the left) of the image",
   "Tira a faixa vermelha e junta as duas partes (Enter)": "Removes the red band and joins the two parts (Enter)",
   "Livre: arraste na imagem e, ao largar, a faixa desaparece e as duas partes juntam-se. Horizontal ou Vertical: acerte a faixa vermelha (arraste-a, puxe os lados, desenhe outra ou escreva os números) e carregue em Cortar faixa.": "Free: drag on the image and, on release, the band disappears and the two parts join. Horizontal or Vertical: adjust the red band (drag it, pull its sides, draw another or type the numbers) and press Cut out.",
-  "Em «Capturar janela», a janela escolhida (Enter, ou clique e capturar) sai com a sombra à volta, em fundo transparente. Desligado, sai ao tamanho exato da janela.": "With “Capture window”, the chosen window (Enter, or click and capture) comes out with its shadow around it, on a transparent background. When off, it comes out at the exact size of the window."
+  "Em «Capturar janela», a janela escolhida (Enter, ou clique e capturar) sai com a sombra à volta, em fundo transparente. Desligado, sai ao tamanho exato da janela.": "With “Capture window”, the chosen window (Enter, or click and capture) comes out with its shadow around it, on a transparent background. When off, it comes out at the exact size of the window.",
+  "Clássico": "Classic"
 }

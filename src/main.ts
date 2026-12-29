@@ -3184,7 +3184,7 @@ async function librarySelfTest(): Promise<void> {
   // ícone da aplicação: as cinco variantes; escolher uma; uma imagem do utilizador passa a «Personalizado»
   $("prefs-button").click();
   const tiles = () => [...document.querySelectorAll<HTMLElement>("#prefs-icons .icon-tile")];
-  await until("as variantes do ícone aparecem", () => tiles().length === 5 && tiles().every((t) => (t.querySelector("img")?.naturalWidth ?? 0) > 0));
+  await until("as variantes do ícone aparecem", () => tiles().length === 6 && tiles().every((t) => (t.querySelector("img")?.naturalWidth ?? 0) > 0));
   check("o ícone original vem escolhido", selectedIcon() === "original");
   tiles()[1].click();
   await until("escolher a variante Aurora", () => selectedIcon() === "Aurora");
