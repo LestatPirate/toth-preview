@@ -23,12 +23,12 @@ for f in src-tauri/icons/*.png; do cp "$TMP/grande/$(basename "$f")" "$f"; done
 for f in 64x64.png 128x128.png StoreLogo.png Square{44x44,71x71,89x89,107x107,142x142,150x150}Logo.png; do cp "$TMP/medio/$f" "src-tauri/icons/$f"; done
 for f in 32x32.png Square30x30Logo.png; do cp "$TMP/pequeno/$f" "src-tauri/icons/$f"; done
 
-# macOS: .icns com os três desenhos
+# macOS: .icns só a partir de 64 px. Um desenho próprio de 16 ou 32 px sai dentro de uma moldura cinzenta (o macOS
+# não lhe reconhece a forma, seja qual for a margem); sem eles, o sistema reduz o de 64 e não há moldura.
 SET="$TMP/icon.iconset"; mkdir "$SET"
-for s in 16 32 128 256 512; do for k in 1 2; do
-  px=$((s * k)); from="$TMP/grande.png"; name="icon_${s}x${s}"
+for s in 32 128 256 512; do for k in 1 2; do
+  px=$((s * k)); [ "$px" -ge 64 ] || continue; from="$TMP/grande.png"; name="icon_${s}x${s}"
   [ "$px" -le 128 ] && from="$TMP/medio.png"
-  [ "$px" -le 32 ] && from="$TMP/pequeno/icon.png"
   [ "$k" = 2 ] && name="${name}@2x"
   sips -z "$px" "$px" "$from" --out "$SET/$name.png" >/dev/null
 done; done
