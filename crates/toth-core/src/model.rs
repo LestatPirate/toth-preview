@@ -545,6 +545,11 @@ impl CaptureDocument {
         self.set_area_rounded_out(bounds);
     }
 
+    /// Muda a área sem mexer na escolha de a ajustar (ou não) sozinha ao conteúdo.
+    pub fn resize_area(&mut self, r: Rect) {
+        self.set_area_rounded_out(r);
+    }
+
     /// Recorte a sério: o que fica fora de `keep` desaparece de vez. Os objetos todos de fora são removidos e a
     /// imagem passa a ser só a parte de dentro (`image_crop`). Com a imagem rodada não se pode recortar a direito:
     /// o que sobra é tapado por faixas «Apagado» por baixo de tudo. Um objeto que atravesse a borda fica inteiro.
@@ -629,30 +634,31 @@ impl CaptureDocument {
     /// Caixa do conteúdo: imagem + objetos visíveis, menos as faixas apagadas junto às bordas.
     pub fn content_bounds(&self) -> Rect {
         let mut union = self.image_rect();
-        let mut erased: Vec<Rect> = Vec::new();
-        // objetos por cima do apagado contam como conteúdo: só o que está só coberto por apagados desaparece
-        let mut objects: Vec<Rect> = Vec::new();
+        let mut erased: Vec<(i64, Rect)> = Vec::new();
+        // só conta como conteúdo o que está por cima do apagado: o que ele tapa já não se vê (por exemplo a imagem que
+        // ficou de um corte anterior, por baixo da faixa apagada do corte seguinte)
+        let mut objects: Vec<(i64, Rect)> = Vec::new();
         for a in self.annotations.iter().filter(|a| a.visible) {
             if matches!(a.shape, Shape::Erase { .. }) {
-                erased.push(a.world_bounds());
+                erased.push((a.z, a.world_bounds()));
             } else if !is_effect_or_erase(&a.shape) {
                 let b = a.world_bounds();
                 union = union.union(&b);
-                objects.push(b);
+                objects.push((a.z, b));
             }
         }
         let mut r = union;
         let mut changed = true;
         while changed && !erased.is_empty() {
             changed = false;
-            for e in &erased {
+            for (depth, e) in &erased {
                 let e = e.inset_by(-0.5, -0.5); // tolerância de meio píxel nas bordas
                 let spans_x = e.min_x() <= r.min_x() && e.max_x() >= r.max_x();
                 let spans_y = e.min_y() <= r.min_y() && e.max_y() >= r.max_y();
                 // a faixa encolhe até ao objeto que mais entra nela (os objetos por cima do apagado são conteúdo)
                 if spans_x && e.min_y() <= r.min_y() && e.max_y() > r.min_y() && e.max_y() < r.max_y() - 1.0 {
                     let band = Rect::new(r.min_x(), r.min_y(), r.width, e.max_y() - r.min_y());
-                    let limit = objects.iter().filter(|o| o.intersects(&band)).map(|o| o.min_y()).fold(e.max_y(), f64::min);
+                    let limit = objects.iter().filter(|(z, o)| z > depth && o.intersects(&band)).map(|(_, o)| o.min_y()).fold(e.max_y(), f64::min);
                     let top = e.max_y().min(limit);
                     if top > r.min_y() + 0.5 {
                         r = Rect::new(r.min_x(), top, r.width, r.max_y() - top);
@@ -661,7 +667,7 @@ impl CaptureDocument {
                 }
                 if spans_x && e.max_y() >= r.max_y() && e.min_y() < r.max_y() && e.min_y() > r.min_y() + 1.0 {
                     let band = Rect::new(r.min_x(), e.min_y(), r.width, r.max_y() - e.min_y());
-                    let limit = objects.iter().filter(|o| o.intersects(&band)).map(|o| o.max_y()).fold(e.min_y(), f64::max);
+                    let limit = objects.iter().filter(|(z, o)| z > depth && o.intersects(&band)).map(|(_, o)| o.max_y()).fold(e.min_y(), f64::max);
                     let bottom = e.min_y().max(limit);
                     if bottom < r.max_y() - 0.5 {
                         r = Rect::new(r.min_x(), r.min_y(), r.width, bottom - r.min_y());
@@ -670,7 +676,7 @@ impl CaptureDocument {
                 }
                 if spans_y && e.min_x() <= r.min_x() && e.max_x() > r.min_x() && e.max_x() < r.max_x() - 1.0 {
                     let band = Rect::new(r.min_x(), r.min_y(), e.max_x() - r.min_x(), r.height);
-                    let limit = objects.iter().filter(|o| o.intersects(&band)).map(|o| o.min_x()).fold(e.max_x(), f64::min);
+                    let limit = objects.iter().filter(|(z, o)| z > depth && o.intersects(&band)).map(|(_, o)| o.min_x()).fold(e.max_x(), f64::min);
                     let left = e.max_x().min(limit);
                     if left > r.min_x() + 0.5 {
                         r = Rect::new(left, r.min_y(), r.max_x() - left, r.height);
@@ -679,7 +685,7 @@ impl CaptureDocument {
                 }
                 if spans_y && e.max_x() >= r.max_x() && e.min_x() < r.max_x() && e.min_x() > r.min_x() + 1.0 {
                     let band = Rect::new(e.min_x(), r.min_y(), r.max_x() - e.min_x(), r.height);
-                    let limit = objects.iter().filter(|o| o.intersects(&band)).map(|o| o.max_x()).fold(e.min_x(), f64::max);
+                    let limit = objects.iter().filter(|(z, o)| z > depth && o.intersects(&band)).map(|(_, o)| o.max_x()).fold(e.min_x(), f64::max);
                     let right = e.min_x().max(limit);
                     if right < r.max_x() - 0.5 {
                         r = Rect::new(r.min_x(), r.min_y(), right - r.min_x(), r.height);

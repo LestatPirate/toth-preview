@@ -80,6 +80,8 @@ pub fn write_poster(package: &Path, image: &image::RgbaImage) {
 pub enum Phase {
     #[default]
     Ready,
+    /// Carregou-se em «Gravar» e o sistema ainda está a preparar o ecrã e o som.
+    Starting,
     Recording,
     Paused,
     Finishing,
@@ -217,6 +219,60 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
     let status = Arc::new(Mutex::new(VideoStatus { system, microphone, microphone_name: microphone_name(), ..VideoStatus::default() }));
     let temp = std::env::temp_dir().join(format!("toth-gravacao-{}-{}.mp4", std::process::id(), chrono::Local::now().format("%H%M%S%3f")));
 
+    // (a sessão existe antes das janelas: a barra pergunta por ela assim que abre)
+    *state.video.lock().unwrap() = Some(VideoRun {
+        status,
+        origin,
+        rect,
+        scale,
+        window,
+        restore_main,
+        temp,
+        ticking: Arc::new(AtomicBool::new(false)),
+        menu_rows: 0,
+        level: Arc::new(std::sync::atomic::AtomicU32::new(0)),
+        #[cfg(video)]
+        monitor: None,
+        #[cfg(video)]
+        recorder: None,
+    });
+    if let Err(message) = open_windows(app, origin, screen, rect, scale) {
+        end(app);
+        return Err(message);
+    }
+    // enquanto a gravação não começa, Esc desiste dela
+    shots::watch_escape(app, true);
+    // o medidor do microfone: escuta-o já (se estiver ligado) e manda o volume à barra várias vezes por segundo
+    listen_to_microphone(app);
+    let meter = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            let state = meter.state::<AppState>();
+            let level = {
+                let guard = state.video.lock().unwrap();
+                let Some(run) = guard.as_ref() else { return };
+                #[cfg(video)]
+                let recording = run.recorder.as_ref().map(|r| r.progress().microphone_level);
+                #[cfg(not(video))]
+                let recording: Option<f32> = None;
+                recording.unwrap_or_else(|| {
+                    // (o que a escuta deixou, a descer devagar entre blocos)
+                    let now = f32::from_bits(run.level.load(Ordering::Relaxed));
+                    run.level.store((now * 0.8).to_bits(), Ordering::Relaxed);
+                    now
+                })
+            };
+            let _ = meter.emit_to(HUD_LABEL, "video-level", level);
+        }
+    });
+    Ok(())
+}
+
+/// Abre a moldura e a barra da gravação.
+fn open_windows(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: PixelRect, scale: f64) -> Result<(), String> {
+    // (a seleção acabou de fechar: ver `wait_closed`)
+    shots::wait_closed(app, &shots::CAPTURE_WINDOWS);
     // (só para testes da versão de desenvolvimento: com TOTH_HUD_VISIVEL a moldura e a barra deixam-se capturar)
     let protect = !(cfg!(debug_assertions) && std::env::var_os("TOTH_HUD_VISIVEL").is_some());
     // a moldura: uma janela transparente à volta da área, que deixa passar os cliques e não entra na gravação
@@ -250,6 +306,8 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
         .skip_taskbar(true)
         .focused(false)
         .focusable(false)
+        // (macOS: sem isto o primeiro clique só ativava a janela e perdia-se)
+        .accept_first_mouse(true)
         .content_protected(protect)
         .visible(false)
         .build()
@@ -258,49 +316,6 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
     shots::raise(&frame);
     shots::raise(&hud);
     let _ = hud.show();
-
-    *state.video.lock().unwrap() = Some(VideoRun {
-        status,
-        origin,
-        rect,
-        scale,
-        window,
-        restore_main,
-        temp,
-        ticking: Arc::new(AtomicBool::new(false)),
-        menu_rows: 0,
-        level: Arc::new(std::sync::atomic::AtomicU32::new(0)),
-        #[cfg(video)]
-        monitor: None,
-        #[cfg(video)]
-        recorder: None,
-    });
-    // enquanto a gravação não começa, Esc desiste dela
-    shots::watch_escape(app, true);
-    // o medidor do microfone: escuta-o já (se estiver ligado) e manda o volume à barra várias vezes por segundo
-    listen_to_microphone(app);
-    let meter = app.clone();
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(80));
-            let state = meter.state::<AppState>();
-            let level = {
-                let guard = state.video.lock().unwrap();
-                let Some(run) = guard.as_ref() else { return };
-                #[cfg(video)]
-                let recording = run.recorder.as_ref().map(|r| r.progress().microphone_level);
-                #[cfg(not(video))]
-                let recording: Option<f32> = None;
-                recording.unwrap_or_else(|| {
-                    // (o que a escuta deixou, a descer devagar entre blocos)
-                    let now = f32::from_bits(run.level.load(Ordering::Relaxed));
-                    run.level.store((now * 0.8).to_bits(), Ordering::Relaxed);
-                    now
-                })
-            };
-            let _ = meter.emit_to(HUD_LABEL, "video-level", level);
-        }
-    });
     Ok(())
 }
 
@@ -419,7 +434,7 @@ pub fn video_microphones(state: State<AppState>) -> Vec<MicrophoneView> {
 }
 
 /// Abre ou fecha a lista de microfones da barra (que cresce para a mostrar).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn video_microphone_menu(rows: usize, app: AppHandle, state: State<AppState>) {
     let mut guard = state.video.lock().unwrap();
     if let Some(run) = guard.as_mut() {
@@ -439,6 +454,9 @@ pub fn video_microphone_select(id: String, app: AppHandle) {
         let (system_on, recording) = {
             let mut guard = state.video.lock().unwrap();
             let Some(run) = guard.as_mut() else { return };
+            if run.status.lock().unwrap().phase == Phase::Starting {
+                return;
+            }
             run.menu_rows = 0;
             let mut message = None;
             if let Some(recorder) = run.recorder.as_mut() {
@@ -486,7 +504,7 @@ fn system_audio_failed(error: &str) -> (String, String) {
     ("O áudio do sistema não ligou: o vídeo grava sem ele.".into(), error.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn video_status(state: State<AppState>) -> Result<VideoStatus, String> {
     let guard = state.video.lock().unwrap();
     Ok(guard.as_ref().ok_or("não há gravação em curso")?.status.lock().unwrap().clone())
@@ -503,13 +521,16 @@ pub fn video_record(app: AppHandle) {
         let state = app.state::<AppState>();
         let mut guard = state.video.lock().unwrap();
         let Some(run) = guard.as_mut() else { return };
-        if run.status.lock().unwrap().phase != Phase::Ready {
-            return;
-        }
+        // (a barra mostra logo que o clique contou: preparar o ecrã e o som pode demorar um ou dois segundos)
         let (system, microphone) = {
-            let s = run.status.lock().unwrap();
+            let mut s = run.status.lock().unwrap();
+            if s.phase != Phase::Ready {
+                return;
+            }
+            s.phase = Phase::Starting;
             (s.system, s.microphone)
         };
+        emit_status(&app, &run.status);
         #[cfg(windows)]
         let target = match run.window {
             Some(id) => Target::Window { hwnd: id as usize as isize },
@@ -523,13 +544,30 @@ pub fn video_record(app: AppHandle) {
         };
         // (a escuta do medidor dá lugar ao gravador, que passa a dar o volume)
         run.monitor = None;
-        match Recorder::start(target, run.temp.clone(), system, microphone) {
+        let temp = run.temp.clone();
+        // (a sessão fica livre enquanto se espera: assim a barra responde e pode cancelar-se)
+        drop(guard);
+        let started = Recorder::start(target, temp.clone(), system, microphone);
+        if started.is_ok() {
+            // (a gravar, o Esc volta a ser da aplicação que se está a gravar; faz-se sem a sessão presa, porque
+            // espera pela linha principal)
+            shots::watch_escape(&app, false);
+        }
+        let mut guard = state.video.lock().unwrap();
+        let Some(run) = guard.as_mut().filter(|run| run.temp == temp) else {
+            // cancelou-se entretanto: o que começou deita-se fora
+            drop(guard);
+            if let Ok((recorder, _)) = started {
+                let _ = recorder.finish(true);
+            }
+            let _ = std::fs::remove_file(&temp);
+            return;
+        };
+        match started {
             Ok((recorder, problems)) => {
                 run.recorder = Some(recorder);
                 let mut message = None;
                 {
-                    // (a gravar, o Esc volta a ser da aplicação que se está a gravar)
-                    shots::watch_escape(&app, false);
                     let mut s = run.status.lock().unwrap();
                     s.phase = Phase::Recording;
                     // (o microfone escolhido pode ter mudado desde que a barra abriu: uns auriculares que se ligaram)
@@ -581,14 +619,19 @@ pub fn video_record(app: AppHandle) {
                     }
                 });
             }
-            Err(message) => set_message(&app, run, Some((message, String::new()))),
+            Err(message) => {
+                run.status.lock().unwrap().phase = Phase::Ready;
+                set_message(&app, run, Some((message, String::new())));
+                drop(guard);
+                listen_to_microphone(&app);
+            }
         }
     });
     #[cfg(not(video))]
     let _ = app;
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn video_pause(app: AppHandle, state: State<AppState>) {
     #[cfg(video)]
     if let Some(run) = state.video.lock().unwrap().as_ref() {
@@ -614,10 +657,14 @@ pub fn video_pause(app: AppHandle, state: State<AppState>) {
 
 /// Liga ou desliga o áudio do sistema (`system`) ou o microfone (`microphone`), antes ou durante a gravação. A
 /// escolha fica guardada para a gravação seguinte.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn video_toggle(source: String, app: AppHandle, state: State<AppState>) {
     let mut guard = state.video.lock().unwrap();
     let Some(run) = guard.as_mut() else { return };
+    // (durante o arranque a barra tem estes botões apagados: a troca não chegaria ao gravador)
+    if run.status.lock().unwrap().phase == Phase::Starting {
+        return;
+    }
     let microphone = source == "microphone";
     let wanted = {
         let s = run.status.lock().unwrap();
@@ -697,7 +744,7 @@ pub fn video_stop(app: AppHandle) {
 
 /// Esc: desiste da gravação se ela ainda não começou (a meio de gravar não faz nada: para-se pela barra).
 pub fn escape(app: &AppHandle) {
-    let ready = app.state::<AppState>().video.lock().unwrap().as_ref().is_some_and(|run| run.status.lock().unwrap().phase == Phase::Ready);
+    let ready = app.state::<AppState>().video.lock().unwrap().as_ref().is_some_and(|run| matches!(run.status.lock().unwrap().phase, Phase::Ready | Phase::Starting));
     if ready {
         video_cancel(app.clone());
     }

@@ -120,6 +120,44 @@ fn cutting_a_band_joins_the_two_parts_in_one_undo_step() {
     assert_eq!(s.document().area(), Rect::new(0.0, 0.0, 450.0, 400.0));
 }
 
+/// Um corte como a app o faz: tirar a faixa e achatar o resultado, no mesmo passo.
+fn cut_and_flatten(s: &mut EditSession, start: f64, end: f64, horizontal: bool, n: usize) {
+    assert_eq!(s.perform_all(&EditOp::CutOut { start, end, horizontal, asset: format!("TAIL{n}.png") }).len(), 2);
+    let area = s.document().area();
+    s.amend(&EditOp::Flatten { asset: format!("FLAT{n}.png") });
+    assert_eq!(s.document().area(), area, "achatar não muda a área");
+}
+
+#[test]
+fn consecutive_cuts_keep_shrinking_the_area() {
+    // com um objeto a atravessar a faixa, que também não pode segurar a área
+    let mut s = EditSession::new(CaptureDocument::new(600.0, 400.0));
+    s.perform(&EditOp::Add { shape: rect_shape(20.0, 50.0, 50.0, 340.0), style: Style::default() }).unwrap();
+    cut_and_flatten(&mut s, 100.0, 200.0, true, 1);
+    assert_eq!(s.document().area(), Rect::new(0.0, 0.0, 600.0, 300.0));
+    cut_and_flatten(&mut s, 50.0, 100.0, true, 2);
+    assert_eq!(s.document().area(), Rect::new(0.0, 0.0, 600.0, 250.0));
+    cut_and_flatten(&mut s, 200.0, 350.0, false, 3);
+    assert_eq!(s.document().area(), Rect::new(0.0, 0.0, 450.0, 250.0));
+    cut_and_flatten(&mut s, 10.0, 60.0, false, 4);
+    assert_eq!(s.document().area(), Rect::new(0.0, 0.0, 400.0, 250.0));
+    // cada corte desfaz-se num só passo
+    for expected in [(450.0, 250.0), (600.0, 250.0), (600.0, 300.0), (600.0, 400.0)] {
+        assert!(s.undo());
+        assert_eq!(s.document().area(), Rect::new(0.0, 0.0, expected.0, expected.1));
+    }
+}
+
+#[test]
+fn cuts_also_shrink_an_area_chosen_by_hand() {
+    let mut s = EditSession::new(CaptureDocument::new(600.0, 400.0));
+    s.perform(&EditOp::SetArea { rect: Rect::new(-50.0, -50.0, 700.0, 500.0).into() });
+    cut_and_flatten(&mut s, 100.0, 200.0, true, 1);
+    assert_eq!(s.document().area(), Rect::new(-50.0, -50.0, 700.0, 400.0));
+    cut_and_flatten(&mut s, 100.0, 200.0, false, 2);
+    assert_eq!(s.document().area(), Rect::new(-50.0, -50.0, 600.0, 400.0));
+}
+
 #[test]
 fn erasing_an_area_leaves_the_canvas_fitted_and_an_edge_band_is_cropped() {
     let mut s = EditSession::new(CaptureDocument::new(600.0, 400.0));

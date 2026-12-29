@@ -10,7 +10,7 @@ import { L, initLanguage } from "./i18n";
 import { applyIcons, setIcon } from "./icons";
 
 interface VideoStatus {
-  phase: "ready" | "recording" | "paused" | "finishing";
+  phase: "ready" | "starting" | "recording" | "paused" | "finishing";
   seconds: number;
   system: boolean;
   microphone: boolean;
@@ -30,8 +30,11 @@ export function clock(seconds: number): string {
 }
 
 function show(s: VideoStatus): void {
-  const ready = s.phase === "ready";
-  $("record").hidden = !ready;
+  const starting = s.phase === "starting";
+  const ready = s.phase === "ready" || starting;
+  const record = $<HTMLButtonElement>("record");
+  record.hidden = !ready;
+  record.disabled = starting;
   for (const id of ["time", "pause", "stop"]) $(id).hidden = ready;
   const time = $("time");
   time.textContent = clock(s.seconds);
@@ -49,7 +52,8 @@ function show(s: VideoStatus): void {
   setIcon(microphone, s.microphone ? "mic" : "micOff");
   $("level").classList.toggle("off", !s.microphone);
   const busy = s.phase === "finishing";
-  for (const id of ["pause", "stop", "system", "microphone", "cancel"]) $<HTMLButtonElement>(id).disabled = busy;
+  for (const id of ["pause", "stop", "cancel"]) $<HTMLButtonElement>(id).disabled = busy;
+  for (const id of ["system", "microphone", "mics"]) $<HTMLButtonElement>(id).disabled = busy || starting;
   const message = $("message");
   message.hidden = !s.message;
   message.textContent = s.message ? L(s.message) + (s.detail ? ` (${s.detail})` : "") : "";
@@ -102,7 +106,11 @@ async function start(): Promise<void> {
   applyIcons();
   await listen<VideoStatus>("video-status", (e) => show(e.payload));
   show(await invoke<VideoStatus>("video_status"));
-  $("record").addEventListener("click", () => void invoke("video_record"));
+  $("record").addEventListener("click", () => {
+    // (apaga-se logo, antes de a app responder: vê-se que o clique contou)
+    $<HTMLButtonElement>("record").disabled = true;
+    void invoke("video_record");
+  });
   $("pause").addEventListener("click", () => void invoke("video_pause"));
   $("stop").addEventListener("click", () => void invoke("video_stop"));
   $("cancel").addEventListener("click", () => void invoke("video_cancel"));

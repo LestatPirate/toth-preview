@@ -26,7 +26,9 @@ import {
   copyAreaPixels,
   cutPointerDown,
   cutPointerMove,
+  cutMarkedBand,
   cutPointerUp,
+  refreshCutPanel,
   drawAreaOverlay,
   initAreaTools,
   paintAt,
@@ -1459,6 +1461,7 @@ function refreshSidePanels(): void {
   $("area-panel").hidden = !source || tool !== "area" || !none;
   $("paint-panel").hidden = !source || !(none && tool === "fill");
   $("cutout-panel").hidden = !source || tool !== "cutout" || !none;
+  refreshCutPanel(!$("cutout-panel").hidden);
   refreshAreaPanel();
 }
 
@@ -2504,6 +2507,8 @@ async function editSelfTest(path: string): Promise<void> {
   if (docState() !== stateBefore) press("z", true);
   await until("desfazer repõe a faixa", () => A().height === fullHeight && A().y === topY);
 
+  const cutDirectionBefore = localStorage.getItem("cutDirection");
+  localStorage.setItem("cutDirection", "auto");
   // 14) cortar faixa: a faixa desaparece, as duas partes juntam-se e fica tudo numa imagem só; um só desfazer
   // (a zona pintada apanhou o fundo todo e chega ao fim da imagem: com ela lá, a área não podia encolher)
   await commit({ op: "remove", ids: [paintedId] });
@@ -2530,6 +2535,44 @@ async function editSelfTest(path: string): Promise<void> {
   press("z", true);
   for (let i = 0; i < 200 && items().length !== beforeCut; i++) await sleep(50);
   if (items().length !== beforeCut || A().height !== fullHeight) throw new Error(`falhou: um só desfazer repõe tudo (${items().length} objetos, altura ${A().height})`);
+  // com a direção escolhida no painel: a faixa aparece marcada, acerta-se com os números e corta-se com o botão ou com
+  // Enter; cada corte seguinte continua a encolher a área
+  const cutField = (id: string, value: number) => {
+    $<HTMLInputElement>(id).value = String(value);
+    $(id).dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const cutWith = async (direction: "horizontal" | "vertical", from: number, size: number, apply: () => void) => {
+    const { width, height } = A();
+    press("x");
+    document.querySelector<HTMLButtonElement>(`#cut-direction button[data-direction="${direction}"]`)!.click();
+    if ($("cut-band").hidden || !($<HTMLInputElement>("cut-size").valueAsNumber > 0)) throw new Error("falhou: a faixa devia aparecer já marcada");
+    cutField("cut-start", from);
+    cutField("cut-size", size);
+    // arrastar o meio da faixa desloca-a, sem cortar
+    const middle = direction === "horizontal" ? { x: A().x + width / 2, y: A().y + from + size / 2 } : { x: A().x + from + size / 2, y: A().y + height / 2 };
+    await dragTo(middle, direction === "horizontal" ? { x: middle.x, y: middle.y + 10 } : { x: middle.x + 10, y: middle.y });
+    if (A().width !== width || A().height !== height) throw new Error("falhou: ajustar a faixa não devia cortar");
+    if (Math.abs($<HTMLInputElement>("cut-start").valueAsNumber - from - 10) > 1 || $<HTMLInputElement>("cut-size").valueAsNumber !== size) {
+      throw new Error(`falhou: a faixa não se deslocou (${$<HTMLInputElement>("cut-start").value}, ${$<HTMLInputElement>("cut-size").value})`);
+    }
+    apply();
+    for (let i = 0; i < 600 && (tool as Tool) !== "select"; i++) await sleep(50);
+    const want = direction === "horizontal" ? [width, height - size] : [width - size, height];
+    if (A().width !== want[0] || A().height !== want[1]) throw new Error(`falhou: corte ${direction}: área ${A().width}×${A().height}, esperada ${want.join("×")}`);
+  };
+  const uncut = { width: A().width, height: A().height };
+  await cutWith("horizontal", 60, 40, () => $("cut-apply").click());
+  await cutWith("horizontal", 40, 30, () => press("Enter"));
+  await cutWith("vertical", 50, 40, () => $("cut-apply").click());
+  await cutWith("vertical", 30, 20, () => press("Enter"));
+  for (let n = 0; n < 4; n++) {
+    const now = `${A().width}×${A().height}`;
+    press("z", true);
+    for (let i = 0; i < 200 && `${A().width}×${A().height}` === now; i++) await sleep(50);
+  }
+  if (A().width !== uncut.width || A().height !== uncut.height || items().length !== beforeCut) throw new Error("falhou: desfazer os quatro cortes devia repor a imagem");
+  if (cutDirectionBefore === null) localStorage.removeItem("cutDirection");
+  else localStorage.setItem("cutDirection", cutDirectionBefore);
   press("v");
   select(null);
 
@@ -2722,7 +2765,7 @@ function onKeyDown(e: KeyboardEvent): void {
     delete: () => void (tool === "area" && areaSelection() ? areaAction("erase") : removeSelected()),
     backspace: () => void (tool === "area" && areaSelection() ? areaAction("erase") : removeSelected()),
     // Enter edita o texto do objeto selecionado
-    enter: () => void (tool === "canvas" ? setTool("select") : tool === "area" && areaSelection() ? areaAction("lift") : primary && selected.size === 1 ? beginTextEdit({ id: primary }) : undefined),
+    enter: () => void (tool === "canvas" ? setTool("select") : tool === "cutout" ? cutMarkedBand() : tool === "area" && areaSelection() ? areaAction("lift") : primary && selected.size === 1 ? beginTextEdit({ id: primary }) : undefined),
     escape,
     arrowleft: () => void nudge(-step, 0),
     arrowright: () => void nudge(step, 0),
@@ -2799,6 +2842,10 @@ function bindControls(): void {
     cutDone: () => {
       setTool("select");
       select(null);
+    },
+    reach: () => screenToDoc(6),
+    setCursor: (cursor) => {
+      canvas.style.cursor = cursor;
     },
   });
   // um Reparo acabou de ser calculado: o desenho repete-se com ele

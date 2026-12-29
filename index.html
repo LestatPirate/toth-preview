@@ -327,7 +327,19 @@
 
         <section id="cutout-panel" hidden>
           <h2>Cortar faixa</h2>
-          <p class="note-small">Arraste de cima para baixo para marcar uma faixa de lado a lado (ou da esquerda para a direita, de cima a baixo). Ao largar, a faixa desaparece e as duas partes juntam-se; a área encolhe.</p>
+          <div class="row">
+            <div id="cut-direction" class="segmented" role="radiogroup" aria-label="Direção do corte">
+              <button type="button" data-direction="auto" title="A direção vem do arrasto, e a faixa corta-se ao largar">Livre</button>
+              <button type="button" data-direction="horizontal" title="Uma faixa de lado a lado">Horizontal</button>
+              <button type="button" data-direction="vertical" title="Uma faixa de cima a baixo">Vertical</button>
+            </div>
+          </div>
+          <div id="cut-band" hidden>
+            <label class="row" title="Onde começa a faixa, a contar do topo (ou da esquerda) da imagem"><span>Início</span><input id="cut-start" type="number" min="1" step="1" /> px</label>
+            <label class="row"><span id="cut-size-label" data-no-l></span><input id="cut-size" type="number" min="1" step="1" /> px</label>
+            <button id="cut-apply" class="primary" type="button" title="Tira a faixa vermelha e junta as duas partes (Enter)">Cortar faixa</button>
+          </div>
+          <p class="note-small">Livre: arraste na imagem e, ao largar, a faixa desaparece e as duas partes juntam-se. Horizontal ou Vertical: acerte a faixa vermelha (arraste-a, puxe os lados, desenhe outra ou escreva os números) e carregue em Cortar faixa.</p>
         </section>
 
         <section id="ocr-panel" hidden>
@@ -354,6 +366,8 @@
         <div class="vb-dock">
           <div class="vb-panel">
             <div class="vb-main">
+              <div class="vb-line">
+              <span id="vb-time" data-no-l></span>
               <div id="vb-track" class="vb-track">
                 <div id="vb-rail" class="vb-rail">
                   <div id="vb-range" hidden></div>
@@ -387,9 +401,7 @@
                   </div>
                 </div>
               </div>
-              <div class="vb-times">
-                <span id="vb-time" data-no-l></span>
-                <span id="vb-duration" data-no-l></span>
+              <span id="vb-duration" data-no-l></span>
               </div>
               <div class="vb-controls">
                 <div class="vb-side">
@@ -536,7 +548,7 @@
           <section>
             <h3>Janelas</h3>
             <label class="prefs-row"><input id="prefs-shadow" type="checkbox" /> Incluir a sombra ao capturar uma janela</label>
-            <p class="note-small">A janela sugerida no seletor (Enter, ou clique e capturar) sai com a sombra à volta, em fundo transparente. Desligado, sai ao tamanho exato da janela.</p>
+            <p class="note-small">Em «Capturar janela», a janela escolhida (Enter, ou clique e capturar) sai com a sombra à volta, em fundo transparente. Desligado, sai ao tamanho exato da janela.</p>
           </section>
           <section id="prefs-pointer-section" hidden>
             <h3>Rato</h3>

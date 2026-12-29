@@ -202,5 +202,14 @@
   "Não foi possível copiar a imagem": "Could not copy the image",
   "Rato": "Pointer",
   "Incluir o rato na captura": "Include the pointer in captures",
-  "O rato entra como um objeto à parte, por cima da imagem: pode ser movido ou apagado.": "The pointer comes in as a separate object on top of the image: you can move it or delete it."
+  "O rato entra como um objeto à parte, por cima da imagem: pode ser movido ou apagado.": "The pointer comes in as a separate object on top of the image: you can move it or delete it.",
+  "Direção do corte": "Cut direction",
+  "Livre": "Free",
+  "A direção vem do arrasto, e a faixa corta-se ao largar": "The direction follows the drag, and the band is cut on release",
+  "Uma faixa de lado a lado": "A band from side to side",
+  "Uma faixa de cima a baixo": "A band from top to bottom",
+  "Onde começa a faixa, a contar do topo (ou da esquerda) da imagem": "Where the band starts, counting from the top (or the left) of the image",
+  "Tira a faixa vermelha e junta as duas partes (Enter)": "Removes the red band and joins the two parts (Enter)",
+  "Livre: arraste na imagem e, ao largar, a faixa desaparece e as duas partes juntam-se. Horizontal ou Vertical: acerte a faixa vermelha (arraste-a, puxe os lados, desenhe outra ou escreva os números) e carregue em Cortar faixa.": "Free: drag on the image and, on release, the band disappears and the two parts join. Horizontal or Vertical: adjust the red band (drag it, pull its sides, draw another or type the numbers) and press Cut out.",
+  "Em «Capturar janela», a janela escolhida (Enter, ou clique e capturar) sai com a sombra à volta, em fundo transparente. Desligado, sai ao tamanho exato da janela.": "With “Capture window”, the chosen window (Enter, or click and capture) comes out with its shadow around it, on a transparent background. When off, it comes out at the exact size of the window."
 }

@@ -178,7 +178,7 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
         let r = s.add(to_frame(first));
         status.lock().unwrap().track(r, &s);
     }
-    let mut run = ScrollRun {
+    let run = ScrollRun {
         stop: Arc::new(AtomicBool::new(false)),
         paused: Arc::new(AtomicBool::new(false)),
         stitcher,
@@ -189,7 +189,22 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
         scale,
         restore_main,
     };
+    // (a sessão existe antes das janelas: a barra pergunta por ela assim que abre)
+    *app.state::<AppState>().scroll.lock().unwrap() = Some(run);
+    if let Err(message) = open_windows(app, origin, screen, rect, scale) {
+        end(app);
+        return Err(message);
+    }
+    if let Some(run) = app.state::<AppState>().scroll.lock().unwrap().as_mut() {
+        run.worker = Some(spawn_worker(app, run));
+    }
+    Ok(())
+}
 
+/// Abre a moldura e a barra da sessão.
+fn open_windows(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: PixelRect, scale: f64) -> Result<(), String> {
+    // (a seleção acabou de fechar: ver `wait_closed`)
+    shots::wait_closed(app, &shots::CAPTURE_WINDOWS);
     // a moldura: uma janela transparente à volta da região, que deixa passar os cliques e não entra nas capturas
     let pad = (FRAME_BORDER * scale).round() as i32;
     let frame = WebviewWindowBuilder::new(app, FRAME_LABEL, WebviewUrl::App("scrollframe.html".into()))
@@ -220,6 +235,8 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
+        // (macOS: sem isto o primeiro clique só ativava a janela e perdia-se)
+        .accept_first_mouse(true)
         .content_protected(true)
         .visible(false)
         .build()
@@ -228,9 +245,6 @@ pub fn start(app: &AppHandle, origin: (i32, i32), screen: (u32, u32), rect: Pixe
     shots::raise(&frame);
     shots::raise(&hud);
     let _ = hud.show();
-
-    run.worker = Some(spawn_worker(app, &run));
-    *app.state::<AppState>().scroll.lock().unwrap() = Some(run);
     Ok(())
 }
 

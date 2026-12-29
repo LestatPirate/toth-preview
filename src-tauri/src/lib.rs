@@ -615,7 +615,8 @@ pub fn run() {
         unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", profile) };
     }
     let mut builder = tauri::Builder::default();
-    if !testing {
+    // (o diagnóstico `TOTH_VIDEO_TESTE` corre ao lado da app aberta)
+    if !testing && std::env::var_os("TOTH_VIDEO_TESTE").is_none() {
         // Uma só instância: abrir outra (ou um ficheiro pelo Explorador) traz a que já está aberta para a frente.
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let args = StartupArgs::parse(&argv.into_iter().skip(1).collect::<Vec<_>>());
@@ -657,6 +658,20 @@ pub fn run() {
                     }
                     wait(1.5);
                     videocap::video_record(handle.clone());
+                    if seconds == 0.0 {
+                        // (`0`: cancela com a gravação ainda a arrancar e volta a abrir a barra logo a seguir)
+                        wait(0.05);
+                        eprintln!("teste de vídeo: estado ao cancelar: {:?}", handle.state::<AppState>().video.lock().unwrap().as_ref().map(|r| r.status_text()));
+                        videocap::video_cancel(handle.clone());
+                        wait(0.3);
+                        let again = videocap::start(&handle, (0, 0), (1920, 1080), rect, None, 1.0, false);
+                        wait(4.0);
+                        eprintln!("teste de vídeo: barra outra vez: {again:?}; estado: {:?}", handle.state::<AppState>().video.lock().unwrap().as_ref().map(|r| r.status_text()));
+                        videocap::video_cancel(handle.clone());
+                        wait(1.0);
+                        handle.exit(0);
+                        return;
+                    }
                     wait(seconds + 1.0);
                     eprintln!("teste de vídeo: estado antes de parar: {:?}", handle.state::<AppState>().video.lock().unwrap().as_ref().map(|r| r.status_text()));
                     videocap::video_stop(handle.clone());
@@ -682,7 +697,6 @@ pub fn run() {
             shots::overlay_ready,
             shots::overlay_selecting,
             shots::overlay_trace,
-            shots::overlay_element,
             shots::capture_confirm,
             shots::capture_cancel,
             shots::capture_text,

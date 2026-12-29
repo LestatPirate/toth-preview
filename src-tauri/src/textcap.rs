@@ -44,6 +44,8 @@ pub fn show(app: &AppHandle, image: &RgbaImage) {
     if let Some(old) = app.get_webview_window(WINDOW_LABEL) {
         let _ = old.destroy();
     }
+    crate::shots::wait_closed(app, &[WINDOW_LABEL]);
+    crate::shots::wait_closed(app, &crate::shots::CAPTURE_WINDOWS);
     let built = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("text.html".into()))
         .title(crate::lang::tr(app, "Texto da captura"))
         .inner_size(460.0, 360.0)

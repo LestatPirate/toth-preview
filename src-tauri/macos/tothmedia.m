@@ -934,6 +934,41 @@ int64_t tm_clipboard_serial(void) {
 
 // ---- Fotografia do ecrã sem o rato, e o rato à parte
 
+/// O ecrã cujo canto está em `(x, y)` (pontos do ambiente de trabalho), como o ScreenCaptureKit o vê. nil se não há.
+static SCDisplay *display_at(double x, double y) {
+    char *problem = NULL;
+    SCShareableContent *content = shareable_content(&problem);
+    free(problem);
+    if (!content) return nil;
+    SCDisplay *display = nil;
+    for (SCDisplay *candidate in content.displays) {
+        if (CGRectContainsPoint(CGDisplayBounds(candidate.displayID), CGPointMake(x + 1, y + 1))) display = candidate;
+    }
+    return display;
+}
+
+/// Quantos píxeis tem a fotografia do ecrã cujo canto está em `(x, y)`: o tamanho em pontos vezes os píxeis por
+/// ponto, ambos como o ScreenCaptureKit os dá (e não como o modo do ecrã os declara, que certos monitores, por
+/// exemplo com duas entradas lado a lado, dão de forma enganadora). 0 se não se sabe (antes do macOS 14).
+int tm_screen_pixels(double x, double y, int *width, int *height) {
+    @autoreleasepool {
+        if (!NSClassFromString(@"SCScreenshotManager")) return 0;
+        SCDisplay *display = display_at(x, y);
+        if (!display) return 0;
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+        double scale = 1;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+        CGRect area = filter.contentRect;
+        scale = filter.pointPixelScale;
+#pragma clang diagnostic pop
+        if (!(scale >= 0.5 && scale <= 8) || area.size.width < 1 || area.size.height < 1) return 0;
+        *width = (int)lround(area.size.width * scale);
+        *height = (int)lround(area.size.height * scale);
+        return 1;
+    }
+}
+
 /// Fotografa, sem o rato, o ecrã cujo canto está em `(x, y)` (pontos do ambiente de trabalho), com `width` × `height`
 /// píxeis, para `rgba`. 0 se não conseguiu (antes do macOS 14 não há como).
 int tm_screen_still(double x, double y, int width, int height, uint8_t *rgba) {
@@ -941,14 +976,7 @@ int tm_screen_still(double x, double y, int width, int height, uint8_t *rgba) {
         // (a classe só existe a partir do macOS 14: procura-se pelo nome, para a app abrir nos anteriores)
         id shooter = NSClassFromString(@"SCScreenshotManager");
         if (!shooter) return 0;
-        char *problem = NULL;
-        SCShareableContent *content = shareable_content(&problem);
-        free(problem);
-        if (!content) return 0;
-        SCDisplay *display = nil;
-        for (SCDisplay *candidate in content.displays) {
-            if (CGRectContainsPoint(CGDisplayBounds(candidate.displayID), CGPointMake(x + 1, y + 1))) display = candidate;
-        }
+        SCDisplay *display = display_at(x, y);
         if (!display) return 0;
         SCStreamConfiguration *configuration = [SCStreamConfiguration new];
         configuration.width = (size_t)width;
@@ -995,13 +1023,15 @@ int tm_screen_still(double x, double y, int width, int height, uint8_t *rgba) {
 
 /// O rato agora: onde aponta (`x`, `y`, em pontos do ambiente de trabalho) e a imagem dele (RGBA, sem cor
 /// pré-multiplicada) com o ponto ativo, em píxeis do ecrã onde está. 0 se não se vê ou não se conseguiu ler.
-int tm_pointer(double *x, double *y, double *hot_x, double *hot_y, int *width, int *height, uint8_t *rgba, int capacity) {
+int tm_pointer(double *x, double *y, double *hot_x, double *hot_y, int *width, int *height, double *pixels_per_point, uint8_t *rgba, int capacity) {
     __block NSImage *picture = nil;
     __block NSPoint hot = NSZeroPoint;
     __block CGPoint at = CGPointZero;
     __block BOOL visible = NO;
+    __block NSArray<NSScreen *> *screens = nil;
     void (^read)(void) = ^{
         visible = CGCursorIsVisible();
+        screens = NSScreen.screens;
         NSCursor *cursor = NSCursor.currentSystemCursor;
         picture = cursor.image;
         hot = cursor.hotSpot;
@@ -1027,11 +1057,20 @@ int tm_pointer(double *x, double *y, double *hot_x, double *hot_y, int *width, i
         CGDirectDisplayID display = 0;
         uint32_t found = 0;
         if (CGGetDisplaysWithPoint(at, 1, &display, &found) != kCGErrorSuccess || found == 0) return 0;
-        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
+        // (os píxeis por ponto do NSScreen; o modo do ecrã só serve de recurso, porque há monitores que o declaram mal)
+        BOOL known = NO;
+        for (NSScreen *screen in screens) {
+            if ([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue] == display && screen.backingScaleFactor > 0) {
+                scale = screen.backingScaleFactor;
+                known = YES;
+            }
+        }
+        CGDisplayModeRef mode = known ? NULL : CGDisplayCopyDisplayMode(display);
         if (mode) {
             if (CGDisplayModeGetWidth(mode) > 0) scale = (CGFloat)CGDisplayModeGetPixelWidth(mode) / (CGFloat)CGDisplayModeGetWidth(mode);
             CGDisplayModeRelease(mode);
         }
+        if (!(scale >= 0.5 && scale <= 8)) scale = 1;
         int w = (int)ceil(picture.size.width * scale), h = (int)ceil(picture.size.height * scale);
         if (w < 1 || h < 1 || w > 4096 || h > 4096 || w * h * 4 > capacity) return 0;
         memset(rgba, 0, (size_t)w * (size_t)h * 4);
@@ -1058,6 +1097,7 @@ int tm_pointer(double *x, double *y, double *hot_x, double *hot_y, int *width, i
         *hot_y = hot.y * scale;
         *width = w;
         *height = h;
+        *pixels_per_point = scale;
         return 1;
     }
 }

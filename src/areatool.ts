@@ -29,6 +29,9 @@ export interface AreaHost {
   copyPng(png: Uint8Array): Promise<void>;
   /// Um corte acabou: nada selecionado, de volta a Mover.
   cutDone(): void;
+  /// A distância (em píxeis do documento) a que se agarra um lado da faixa.
+  reach(): number;
+  setCursor(cursor: string): void;
 }
 
 export type AreaMode = "rect" | "ellipse" | "wand";
@@ -278,31 +281,180 @@ export async function paintAt(p: Point, alt: boolean): Promise<string | null> {
 
 // ---- Cortar faixa
 
-export function cutPointerDown(p: Point): void {
-  start = p;
-  band = null;
+/// `auto`: a direção vem do arrasto e a faixa corta-se ao largar. Com a direção escolhida no painel a faixa fica à
+/// vista, acerta-se (a arrastar ou com os números) e só se corta com o botão ou Enter.
+export type CutDirection = "auto" | "horizontal" | "vertical";
+
+export const cutDirection = (): CutDirection => (["horizontal", "vertical"].includes(stored("cutDirection", "auto")) ? (stored("cutDirection", "auto") as CutDirection) : "auto");
+
+/// O que se está a arrastar da faixa já marcada: um dos lados, ou ela toda (`offset`: do início dela ao rato).
+let grab: { part: "start" | "end" | "move"; offset: number } | null = null;
+/// A faixa que havia antes de se começar a desenhar outra (um clique solto não a perde).
+let previousBand: { rect: Rect; horizontal: boolean } | null = null;
+let cutting = false;
+
+/// O início e o fim da faixa, a contar do princípio da área (do topo, ou da esquerda), e o comprimento da área.
+function bandSpan(area: Rect): { from: number; to: number; length: number } | null {
+  if (!band) return null;
+  return band.horizontal
+    ? { from: band.rect.y - area.y, to: band.rect.y + band.rect.height - area.y, length: area.height }
+    : { from: band.rect.x - area.x, to: band.rect.x + band.rect.width - area.x, length: area.width };
 }
 
-/// Arrastar na vertical marca uma faixa de lado a lado; na horizontal, de cima a baixo.
+/// Marca a faixa `from…to` (a contar do princípio da área), em píxeis inteiros e sem tocar nas bordas.
+function setBand(horizontal: boolean, from: number, to: number): void {
+  const area = host.area();
+  if (!area) return;
+  const length = horizontal ? area.height : area.width;
+  if (length < 4) {
+    band = null;
+    return;
+  }
+  const a = Math.min(Math.max(Math.round(Math.min(from, to)), 1), length - 2);
+  const b = Math.min(Math.max(Math.round(Math.max(from, to)), a + 1), length - 1);
+  band = horizontal
+    ? { horizontal, rect: { x: area.x, y: area.y + a, width: area.width, height: b - a } }
+    : { horizontal, rect: { x: area.x + a, y: area.y, width: b - a, height: area.height } };
+}
+
+/// Que parte da faixa marcada está debaixo do ponto.
+function bandPartAt(p: Point): typeof grab {
+  const area = host.area();
+  const span = area && bandSpan(area);
+  if (!area || !span || !band) return null;
+  const at = band.horizontal ? p.y - area.y : p.x - area.x;
+  const reach = host.reach();
+  // os lados agarram-se de fora até `reach`; por dentro, no máximo um quarto da faixa, para sobrar sempre meio por onde
+  // a mover (mesmo fina, ou vista em ponto pequeno)
+  const inner = Math.min(reach, (span.to - span.from) / 4);
+  if (at >= span.from - reach && at <= span.from + inner) return { part: "start", offset: 0 };
+  if (at >= span.to - inner && at <= span.to + reach) return { part: "end", offset: 0 };
+  return at > span.from && at < span.to ? { part: "move", offset: at - span.from } : null;
+}
+
+export function cutPointerDown(p: Point): void {
+  start = p;
+  grab = cutDirection() === "auto" ? null : bandPartAt(p);
+  previousBand = band;
+  if (!grab) band = null;
+}
+
+/// Arrastar na vertical marca uma faixa de lado a lado; na horizontal, de cima a baixo (ou só na direção escolhida).
 export function cutPointerMove(p: Point): void {
   const area = host.area();
-  if (!start || !area) return;
-  const horizontal = Math.abs(p.y - start.y) >= Math.abs(p.x - start.x);
-  band = horizontal
-    ? { horizontal, rect: { x: area.x, y: Math.min(start.y, p.y), width: area.width, height: Math.abs(p.y - start.y) } }
-    : { horizontal, rect: { x: Math.min(start.x, p.x), y: area.y, width: Math.abs(p.x - start.x), height: area.height } };
+  if (!area) return;
+  const direction = cutDirection();
+  if (!start) {
+    const part = direction === "auto" ? null : bandPartAt(p);
+    host.setCursor(!part ? "crosshair" : part.part === "move" ? "move" : direction === "horizontal" ? "ns-resize" : "ew-resize");
+    return;
+  }
+  if (direction === "auto") {
+    const horizontal = Math.abs(p.y - start.y) >= Math.abs(p.x - start.x);
+    band = horizontal
+      ? { horizontal, rect: { x: area.x, y: Math.min(start.y, p.y), width: area.width, height: Math.abs(p.y - start.y) } }
+      : { horizontal, rect: { x: Math.min(start.x, p.x), y: area.y, width: Math.abs(p.x - start.x), height: area.height } };
+  } else {
+    const horizontal = direction === "horizontal";
+    const at = horizontal ? p.y - area.y : p.x - area.x;
+    const span = bandSpan(area);
+    if (grab && span) {
+      if (grab.part === "move") {
+        const size = span.to - span.from;
+        const from = Math.round(Math.min(Math.max(at - grab.offset, 1), span.length - 1 - size));
+        setBand(horizontal, from, from + size);
+      } else if (grab.part === "start") setBand(horizontal, Math.min(at, span.to - 1), span.to);
+      else setBand(horizontal, span.from, Math.max(at, span.from + 1));
+    } else {
+      setBand(horizontal, horizontal ? start.y - area.y : start.x - area.x, at);
+    }
+    showBandNumbers();
+  }
   host.redraw();
 }
 
-/// Ao largar, a faixa desaparece e as duas partes juntam-se; o resultado fica achatado numa só imagem. Tudo num
-/// só passo de desfazer. Devolve `true` se cortou.
+/// Ao largar, com a direção automática, a faixa desaparece e as duas partes juntam-se; o resultado fica achatado
+/// numa só imagem, tudo num só passo de desfazer. Com a direção escolhida, a faixa fica marcada à espera de «Cortar».
+/// Devolve `true` se cortou.
 export async function cutPointerUp(): Promise<boolean> {
   const cut = band;
+  const fixed = cutDirection() !== "auto";
   start = null;
+  grab = null;
+  if (fixed) {
+    band = cut ?? previousBand;
+    showBandNumbers();
+    host.redraw();
+    return false;
+  }
   band = null;
   host.redraw();
   if (!cut || (cut.horizontal ? cut.rect.height : cut.rect.width) < 2) return false;
   return cutOut(cut.rect, cut.horizontal);
+}
+
+/// Corta a faixa marcada no painel (botão «Cortar faixa» ou Enter).
+export async function cutMarkedBand(): Promise<boolean> {
+  const cut = band;
+  if (!cut || cutting || start || cutDirection() === "auto") return false;
+  cutting = true;
+  band = null;
+  let done = false;
+  try {
+    done = await cutOut(cut.rect, cut.horizontal);
+  } finally {
+    cutting = false;
+    // (se não se conseguiu cortar, a faixa volta a ficar marcada)
+    if (!done) {
+      band = cut;
+      showBandNumbers();
+      host.redraw();
+    }
+  }
+  return done;
+}
+
+/// Os números do painel, conforme a faixa marcada.
+function showBandNumbers(): void {
+  const area = host.area();
+  const span = area && bandSpan(area);
+  $<HTMLButtonElement>("cut-apply").disabled = !span;
+  if (!span) return;
+  const put = (id: string, value: number, max: number) => {
+    const el = $<HTMLInputElement>(id);
+    el.max = String(max);
+    if (document.activeElement !== el || start) el.value = String(value);
+  };
+  put("cut-start", span.from, span.length - 2);
+  put("cut-size", span.to - span.from, span.length - 2);
+}
+
+/// O painel do Cortar faixa. Com a direção escolhida há sempre uma faixa marcada (a meio da imagem, para começar).
+export function refreshCutPanel(active: boolean): void {
+  const direction = cutDirection();
+  // (ao arrancar, o painel é acertado antes de a ferramenta estar ligada ao editor)
+  const area = active ? host.area() : null;
+  if (!area) {
+    band = null;
+    start = null;
+    grab = null;
+    return;
+  }
+  for (const b of $("cut-direction").querySelectorAll<HTMLElement>("button")) b.setAttribute("aria-pressed", String(b.dataset.direction === direction));
+  $("cut-band").hidden = direction === "auto";
+  if (start) return;
+  if (direction === "auto" || cutting) {
+    band = null;
+    return;
+  }
+  const horizontal = direction === "horizontal";
+  const span = band?.horizontal === horizontal ? bandSpan(area) : null;
+  const length = horizontal ? area.height : area.width;
+  // (a área pode ter mudado, por exemplo ao desfazer: a faixa volta a caber nela)
+  if (span && span.from < length - 2) setBand(horizontal, span.from, span.to);
+  else setBand(horizontal, length * 0.4, length * 0.6);
+  $("cut-size-label").textContent = horizontal ? L("Altura") : L("Largura");
+  showBandNumbers();
 }
 
 export async function cutOut(rect: Rect, horizontal: boolean): Promise<boolean> {
@@ -399,6 +551,38 @@ export function initAreaTools(h: AreaHost): void {
   $("area-contiguous").addEventListener("change", () => set("wandContiguous", $<HTMLInputElement>("area-contiguous").checked ? "1" : "0"));
   $("paint-tolerance").addEventListener("input", () => set("fillTolerance", $<HTMLInputElement>("paint-tolerance").value));
   $("paint-contiguous").addEventListener("change", () => set("fillContiguous", $<HTMLInputElement>("paint-contiguous").checked ? "1" : "0"));
+  for (const b of $("cut-direction").querySelectorAll<HTMLElement>("button")) {
+    b.addEventListener("click", () => {
+      localStorage.setItem("cutDirection", b.dataset.direction!);
+      refreshCutPanel(true);
+      host.redraw();
+    });
+  }
+  const typed = (from: number, size: number) => {
+    if (!band || !Number.isFinite(from) || !Number.isFinite(size)) return;
+    setBand(band.horizontal, from, from + Math.max(1, size));
+    host.redraw();
+  };
+  const value = (id: string) => $<HTMLInputElement>(id).valueAsNumber;
+  for (const id of ["cut-start", "cut-size"]) {
+    $(id).addEventListener("input", () => typed(value("cut-start"), value("cut-size")));
+    // ao acabar de escrever, os campos mostram o que ficou mesmo marcado (dentro da imagem)
+    $(id).addEventListener("change", () => {
+      const area = host.area();
+      const span = area && bandSpan(area);
+      if (!span) return;
+      $<HTMLInputElement>("cut-start").value = String(span.from);
+      $<HTMLInputElement>("cut-size").value = String(span.to - span.from);
+    });
+    $(id).addEventListener("keydown", (e) => {
+      if ((e as KeyboardEvent).key !== "Enter") return;
+      e.preventDefault();
+      e.stopPropagation();
+      ($(id) as HTMLInputElement).blur();
+      void cutMarkedBand();
+    });
+  }
+  $("cut-apply").addEventListener("click", () => void cutMarkedBand());
   $("area-lift").addEventListener("click", () => void areaAction("lift"));
   $("area-duplicate").addEventListener("click", () => void areaAction("duplicate"));
   $("area-copy").addEventListener("click", () => void copyAreaPixels());

@@ -5,24 +5,26 @@
 //! ecrãs congelados e o que acontece no fim (guardar, copiar, abrir no editor).
 
 use crate::AppState;
-use crate::capture::{self, FrameDetector, Frozen, PixelRect, Pointer, WindowBox};
+use crate::capture::{self, Frozen, PixelRect, Pointer, WindowBox};
 use crate::settings::KeyCombo;
 use crate::window_shot;
 use image::RgbaImage;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 use tauri::ipc::Response;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// Uma captura a decorrer: do instante em que os ecrãs são congelados até a seleção fechar.
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 const OVERLAY_PREFIX: &str = "overlay-";
+/// O número da seleção em curso, que entra no nome das suas janelas: cada seleção tem nomes novos.
+static SELECTION: AtomicU32 = AtomicU32::new(0);
 
 /// Marca (ou desmarca) uma captura em curso: enquanto durar, o atalho e os menus não começam outra.
 /// Há uma seleção, uma gravação ou uma captura com rolagem a decorrer?
@@ -43,8 +45,8 @@ pub struct CaptureRun {
     restore_main: bool,
     /// Autoteste: o que a janela de seleção deve fazer sozinha.
     script: Option<String>,
-    /// Detetores de elementos, um por ecrã, criados quando fazem falta.
-    detectors: Vec<Option<FrameDetector>>,
+    /// «Capturar janela»: a janela debaixo do rato é proposta. Nas outras capturas a área é só a que se desenha.
+    pick_window: bool,
 }
 
 /// Diagnóstico: com `TOTH_TRACE=1`, os passos da captura saem no stderr.
@@ -89,6 +91,24 @@ pub fn bar_position(rect: PixelRect, area: PixelRect, size: (i32, i32), scale: f
     };
     (x, y)
 }
+
+/// Espera que as janelas desta lista (nomes ou começos de nome), já mandadas fechar, fechem mesmo. Chamar sempre
+/// antes de abrir janelas novas, e fora da linha principal. No macOS o Tauri reconhece uma janela pelo endereço de
+/// memória: se a nova ocupar o da que ainda se está a fechar, o aviso «fechou» da antiga vai parar à nova, que
+/// desaparece, e o nome da antiga fica preso até a app reabrir («a webview with label … already exists»).
+pub fn wait_closed(app: &AppHandle, names: &[&str]) {
+    let limit = Instant::now() + Duration::from_secs(2);
+    while app.webview_windows().keys().any(|label| names.iter().any(|n| label.starts_with(n))) {
+        if Instant::now() > limit {
+            trace("uma janela anterior não chegou a fechar");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// As janelas de uma captura (seleção, moldura e barra), para `wait_closed`.
+pub const CAPTURE_WINDOWS: [&str; 5] = [OVERLAY_PREFIX, "scroll-frame", "scroll-hud", "video-frame", "video-hud"];
 
 /// Põe uma janela nossa no ecrã que começa em `origin`: canto em `at` e tamanho `size`, em píxeis desse ecrã. No Mac
 /// o ambiente de trabalho mede-se em pontos (e `origin` já vem em pontos): converte-se com a escala do ecrã.
@@ -332,7 +352,7 @@ fn overlays(app: &AppHandle) -> Vec<WebviewWindow> {
 }
 
 fn overlay_index(window: &WebviewWindow) -> Result<usize, String> {
-    window.label().strip_prefix(OVERLAY_PREFIX).and_then(|n| n.parse().ok()).ok_or_else(|| "esta janela não é de seleção".to_string())
+    window.label().strip_prefix(OVERLAY_PREFIX).and_then(|n| n.rsplit('-').next()?.parse().ok()).ok_or_else(|| "esta janela não é de seleção".to_string())
 }
 
 /// Começa uma captura: `region` e `window` abrem a seleção; `screen` captura logo o ecrã onde está o rato.
@@ -381,9 +401,11 @@ fn run(app: &AppHandle, mode: &str, script: Option<String>) -> Result<(), String
     }
 
     let frames: Vec<(i32, i32, u32, u32, f64)> = frozen.monitors.iter().map(|m| (m.x, m.y, m.width(), m.height(), m.scale)).collect();
-    *app.state::<AppState>().capture.lock().unwrap() = Some(CaptureRun { detectors: frozen.monitors.iter().map(|_| None).collect(), frozen, focus, restore_main, script });
+    *app.state::<AppState>().capture.lock().unwrap() = Some(CaptureRun { pick_window: mode == "window", frozen, focus, restore_main, script });
+    wait_closed(app, &CAPTURE_WINDOWS);
+    let selection = SELECTION.fetch_add(1, Ordering::SeqCst);
     for (i, (x, y, width, height, scale)) in frames.into_iter().enumerate() {
-        let builder = WebviewWindowBuilder::new(app, format!("{OVERLAY_PREFIX}{i}"), WebviewUrl::App("overlay.html".into()));
+        let builder = WebviewWindowBuilder::new(app, format!("{OVERLAY_PREFIX}{selection}-{i}"), WebviewUrl::App("overlay.html".into()));
         // macOS: a janela nasce já no sítio e com o tamanho do ecrã. Mudar o tamanho de uma janela ainda invisível não
         // chega à área da página (ficava com a altura inicial e o ecrã congelado aparecia espremido no topo). No Mac
         // a posição dos ecrãs vem em pontos e a imagem em píxeis: o tamanho em pontos é o da imagem a dividir pela escala.
@@ -397,13 +419,15 @@ fn run(app: &AppHandle, mode: &str, script: Option<String>) -> Result<(), String
             .shadow(false)
             .always_on_top(true)
             .skip_taskbar(true)
+            // (macOS: o primeiro clique já conta, mesmo num ecrã cuja janela ainda não está ativa)
+            .accept_first_mouse(true)
             .visible(false)
             .build()
             .map_err(|e| format!("não foi possível abrir a seleção: {e}"))?;
         #[cfg(not(target_os = "macos"))]
         {
             let _ = window.set_position(PhysicalPosition::new(x, y));
-            let _ = window.set_size(PhysicalSize::new(width, height));
+            let _ = window.set_size(tauri::PhysicalSize::new(width, height));
         }
         // macOS: por cima da barra de menus e do Dock (senão ficavam à frente da imagem congelada e a receber cliques)
         #[cfg(target_os = "macos")]
@@ -591,7 +615,7 @@ pub struct OverlayInfo {
     area: PixelRect,
     /// Este é o ecrã onde estava o rato.
     focus: bool,
-    /// Janelas neste ecrã, da frente para trás.
+    /// Janelas que se podem escolher neste ecrã, da frente para trás (vazio se não for «Capturar janela»).
     windows: Vec<WindowBox>,
     script: Option<String>,
 }
@@ -610,7 +634,7 @@ pub fn overlay_info(window: WebviewWindow, state: State<AppState>) -> Result<Ove
         scale: m.scale,
         area: work_area((m.x, m.y), (m.width(), m.height()), m.scale),
         focus: index == run.focus,
-        windows: run.frozen.windows_on(index),
+        windows: if run.pick_window { run.frozen.windows_on(index) } else { Vec::new() },
         script: if index == run.focus { run.script.clone() } else { None },
     })
 }
@@ -654,19 +678,6 @@ pub fn overlay_selecting(window: WebviewWindow, app: AppHandle) {
             let _ = other.emit("overlay-clear", ());
         }
     }
-}
-
-/// O elemento debaixo do ponto (píxeis físicos deste ecrã), limitado à janela que lá está.
-#[tauri::command]
-pub fn overlay_element(x: f64, y: f64, limit: Option<PixelRect>, window: WebviewWindow, state: State<AppState>) -> Result<Option<PixelRect>, String> {
-    let index = overlay_index(&window)?;
-    let mut guard = state.capture.lock().unwrap();
-    let run = guard.as_mut().ok_or("não há captura em curso")?;
-    let m = run.frozen.monitors.get(index).ok_or("ecrã desconhecido")?;
-    let all = PixelRect { x: 0, y: 0, width: m.width() as i32, height: m.height() as i32 };
-    let Some(limit) = capture::clamp(limit.unwrap_or(all), m.width(), m.height()) else { return Ok(None) };
-    let detector = run.detectors[index].get_or_insert_with(|| FrameDetector::new(&m.image, m.scale));
-    Ok(detector.frame(x, y, limit))
 }
 
 /// A janela escolhida, capturada sozinha (mesmo tapada) e com sombra numa margem transparente, como no Mac.

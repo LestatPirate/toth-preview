@@ -109,12 +109,15 @@ pub fn freeze() -> Result<Frozen, String> {
             Some(image) => image,
             None => m.capture_image().map_err(|e| format!("não foi possível capturar o ecrã: {e}"))?,
         };
-        monitors.push(FrozenMonitor {
-            x: m.x().map_err(|e| e.to_string())?,
-            y: m.y().map_err(|e| e.to_string())?,
-            scale: m.scale_factor().map(f64::from).unwrap_or(1.0),
-            image,
-        });
+        let declared = m.scale_factor().map(f64::from).unwrap_or(1.0);
+        // macOS: os píxeis por ponto vêm da própria fotografia (largura em píxeis a dividir pela largura do ecrã em
+        // pontos). O que o modo do ecrã declara pode não bater com a fotografia (por exemplo num monitor com duas
+        // entradas lado a lado), e então a janela de seleção ficava maior do que o ecrã e mostrava só um canto ampliado.
+        #[cfg(target_os = "macos")]
+        let scale = m.width().ok().filter(|w| *w > 0).map(|w| f64::from(image.width()) / f64::from(w)).unwrap_or(declared);
+        #[cfg(not(target_os = "macos"))]
+        let scale = declared;
+        monitors.push(FrozenMonitor { x: m.x().map_err(|e| e.to_string())?, y: m.y().map_err(|e| e.to_string())?, scale, image });
     }
     if monitors.is_empty() {
         return Err("nenhum ecrã encontrado".into());
@@ -248,8 +251,9 @@ mod mac {
     use image::RgbaImage;
 
     unsafe extern "C" {
+        fn tm_screen_pixels(x: f64, y: f64, width: *mut i32, height: *mut i32) -> i32;
         fn tm_screen_still(x: f64, y: f64, width: i32, height: i32, rgba: *mut u8) -> i32;
-        fn tm_pointer(x: *mut f64, y: *mut f64, hot_x: *mut f64, hot_y: *mut f64, width: *mut i32, height: *mut i32, rgba: *mut u8, capacity: i32) -> i32;
+        fn tm_pointer(x: *mut f64, y: *mut f64, hot_x: *mut f64, hot_y: *mut f64, width: *mut i32, height: *mut i32, pixels_per_point: *mut f64, rgba: *mut u8, capacity: i32) -> i32;
     }
 
     /// O rato como o sistema o dá: onde aponta, em pontos do ambiente de trabalho; a imagem e o ponto ativo dela em
@@ -257,17 +261,24 @@ mod mac {
     pub struct SystemPointer {
         at: (f64, f64),
         hot: (f64, f64),
+        /// Os píxeis por ponto a que a imagem foi desenhada.
+        scale: f64,
         image: RgbaImage,
     }
 
     /// Fotografa um ecrã sem o rato. (A fotografia normal traz o rato colado aos píxeis quando é o sistema a
     /// desenhá-lo por software: ponteiro aumentado, partilha de ecrã, alguns monitores.) `None` antes do macOS 14.
     pub fn screen_without_pointer(m: &xcap::Monitor) -> Option<RgbaImage> {
-        let scale = f64::from(m.scale_factor().ok()?);
-        let (w, h) = ((f64::from(m.width().ok()?) * scale).round() as u32, (f64::from(m.height().ok()?) * scale).round() as u32);
+        let (x, y) = (f64::from(m.x().ok()?), f64::from(m.y().ok()?));
+        let (mut w, mut h) = (0i32, 0i32);
+        // SAFETY: só escreve nas duas variáveis locais.
+        if unsafe { tm_screen_pixels(x, y, &mut w, &mut h) } != 1 || w < 1 || h < 1 {
+            return None;
+        }
+        let (w, h) = (w as u32, h as u32);
         let mut image = RgbaImage::new(w, h);
         // SAFETY: o destino tem largura × altura × 4 bytes e vive durante a chamada.
-        let ok = unsafe { tm_screen_still(m.x().ok()?.into(), m.y().ok()?.into(), w as i32, h as i32, image.as_mut_ptr()) };
+        let ok = unsafe { tm_screen_still(x, y, w as i32, h as i32, image.as_mut_ptr()) };
         (ok == 1).then_some(image)
     }
 
@@ -275,14 +286,14 @@ mod mac {
         /// O lado maior que um ponteiro pode ter, em píxeis (o aumentado das opções de acessibilidade é bem menor).
         const SIDE: i32 = 1024;
         let mut rgba = vec![0u8; (SIDE * SIDE * 4) as usize];
-        let (mut at, mut hot, mut size) = ((0.0, 0.0), (0.0, 0.0), (0, 0));
+        let (mut at, mut hot, mut size, mut scale) = ((0.0, 0.0), (0.0, 0.0), (0, 0), 1.0);
         // SAFETY: o destino tem `capacity` bytes; os outros são variáveis locais.
-        let ok = unsafe { tm_pointer(&mut at.0, &mut at.1, &mut hot.0, &mut hot.1, &mut size.0, &mut size.1, rgba.as_mut_ptr(), rgba.len() as i32) };
+        let ok = unsafe { tm_pointer(&mut at.0, &mut at.1, &mut hot.0, &mut hot.1, &mut size.0, &mut size.1, &mut scale, rgba.as_mut_ptr(), rgba.len() as i32) };
         if ok != 1 {
             return None;
         }
         rgba.truncate((size.0 * size.1 * 4) as usize);
-        Some(SystemPointer { at, hot, image: RgbaImage::from_raw(size.0 as u32, size.1 as u32, rgba)? })
+        Some(SystemPointer { at, hot, scale, image: RgbaImage::from_raw(size.0 as u32, size.1 as u32, rgba)? })
     }
 
     impl SystemPointer {
@@ -293,8 +304,18 @@ mod mac {
                 let (x, y) = local(m);
                 x >= 0.0 && y >= 0.0 && x < f64::from(m.width()) && y < f64::from(m.height())
             })?;
-            let (x, y) = local(&monitors[index]);
-            Some((index, Pointer { x: (x - self.hot.0).round() as i32, y: (y - self.hot.1).round() as i32, image: self.image }))
+            let m = &monitors[index];
+            let (x, y) = local(m);
+            // (a imagem do rato vai para a escala da fotografia, se for outra)
+            let ratio = m.scale / self.scale.max(0.1);
+            let (image, hot) = if (ratio - 1.0).abs() < 0.01 {
+                (self.image, self.hot)
+            } else {
+                let w = ((f64::from(self.image.width()) * ratio).round() as u32).max(1);
+                let h = ((f64::from(self.image.height()) * ratio).round() as u32).max(1);
+                (image::imageops::resize(&self.image, w, h, image::imageops::FilterType::Triangle), (self.hot.0 * ratio, self.hot.1 * ratio))
+            };
+            Some((index, Pointer { x: (x - hot.0).round() as i32, y: (y - hot.1).round() as i32, image }))
         }
     }
 }
@@ -387,138 +408,6 @@ pub fn looks_blank(image: &RgbaImage) -> bool {
     image.pixels().step_by(step).all(|p| p.0[0] == 0 && p.0[1] == 0 && p.0[2] == 0)
 }
 
-// ---- Quadro automático
-
-/// Deteta o retângulo do conteúdo sob um ponto, pelos píxeis do ecrã congelado: a zona de cor parecida à volta
-/// (o fundo de um painel, um botão, um campo). Usa uma cópia reduzida para ser rápido a cada movimento do rato.
-/// Porta do `FrameDetector` do Mac.
-pub struct FrameDetector {
-    w: i32,
-    h: i32,
-    rgba: Vec<u8>,
-    /// Píxeis do ecrã por píxel da cópia reduzida.
-    scale: f64,
-    /// Píxeis do ecrã por ponto.
-    point: f64,
-}
-
-#[derive(Clone, Copy)]
-struct Zone {
-    x0: i32,
-    y0: i32,
-    x1: i32,
-    y1: i32,
-}
-
-impl Zone {
-    fn w(&self) -> i32 {
-        self.x1 - self.x0 + 1
-    }
-    fn h(&self) -> i32 {
-        self.y1 - self.y0 + 1
-    }
-    fn contains(&self, x: i32, y: i32) -> bool {
-        x >= self.x0 && x <= self.x1 && y >= self.y0 && y <= self.y1
-    }
-}
-
-impl FrameDetector {
-    /// `point`: píxeis por ponto do ecrã. A cópia fica a meio píxel por ponto (um ecrã de 1440 pt → 720 px).
-    pub fn new(image: &RgbaImage, point: f64) -> Self {
-        let point = point.max(0.5);
-        let w = ((image.width() as f64 / point * 0.5) as u32).clamp(8, image.width().max(8));
-        let h = ((image.height() as f64 / point * 0.5) as u32).clamp(8, image.height().max(8));
-        let small = imageops::thumbnail(image, w, h);
-        FrameDetector { w: w as i32, h: h as i32, rgba: small.into_raw(), scale: image.width() as f64 / w as f64, point }
-    }
-
-    fn px(&self, x: i32, y: i32) -> (i32, i32, i32) {
-        let o = ((y * self.w + x) * 4) as usize;
-        (self.rgba[o] as i32, self.rgba[o + 1] as i32, self.rgba[o + 2] as i32)
-    }
-
-    /// Caixa (em píxeis do ecrã) da zona de cor uniforme à volta do ponto, limitada a `limit`. Sobre texto ou
-    /// ícones (zonas minúsculas) experimenta pontos à volta e fica com a maior caixa que contenha o ponto.
-    /// `None` se for quase o limite todo (o fundo) ou nada de jeito.
-    pub fn frame(&self, x: f64, y: f64, limit: PixelRect) -> Option<PixelRect> {
-        let s = self.scale;
-        let lx0 = ((limit.x as f64 / s) as i32).max(0);
-        let ly0 = ((limit.y as f64 / s) as i32).max(0);
-        let lx1 = (((limit.x + limit.width) as f64 / s) as i32 - 1).min(self.w - 1);
-        let ly1 = (((limit.y + limit.height) as f64 / s) as i32 - 1).min(self.h - 1);
-        if lx1 <= lx0 || ly1 <= ly0 {
-            return None;
-        }
-        let (sx, sy) = ((x / s) as i32, (y / s) as i32);
-        if sx < lx0 || sx > lx1 || sy < ly0 || sy > ly1 {
-            return None;
-        }
-        const MIN_SIDE: i32 = 10; // px reduzidos (≈ 20 pt)
-        let mut best: Option<Zone> = None;
-        // primeiro a zona do próprio ponto (um botão dentro de um painel é o botão); só se não servir, as zonas à volta
-        for (dx, dy) in [(0, 0), (6, 0), (-6, 0), (0, 6), (0, -6), (12, 12), (-12, -12), (12, -12), (-12, 12)] {
-            let (px, py) = (sx + dx, sy + dy);
-            if px < lx0 || px > lx1 || py < ly0 || py > ly1 {
-                continue;
-            }
-            let Some(zone) = self.region(px, py, lx0, ly0, lx1, ly1) else { continue };
-            if !zone.contains(sx, sy) || zone.w() < MIN_SIDE || zone.h() < MIN_SIDE {
-                continue;
-            }
-            // quase o limite todo (o fundo) não interessa
-            if zone.w() >= (lx1 - lx0 + 1) * 97 / 100 && zone.h() >= (ly1 - ly0 + 1) * 97 / 100 {
-                continue;
-            }
-            if dx == 0 && dy == 0 {
-                best = Some(zone);
-                break;
-            }
-            if best.is_none_or(|b| zone.w() * zone.h() > b.w() * b.h()) {
-                best = Some(zone);
-            }
-        }
-        let b = best?;
-        // cresce 1 pt e fica dentro do limite
-        let grow = self.point;
-        let x0 = ((b.x0 as f64 * s - grow).round() as i32).max(limit.x);
-        let y0 = ((b.y0 as f64 * s - grow).round() as i32).max(limit.y);
-        let x1 = (((b.x1 + 1) as f64 * s + grow).round() as i32).min(limit.x + limit.width);
-        let y1 = (((b.y1 + 1) as f64 * s + grow).round() as i32).min(limit.y + limit.height);
-        (x1 > x0 && y1 > y0).then_some(PixelRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 })
-    }
-
-    /// Caixa da zona contígua de cor parecida com a do ponto (tolerância 12 por canal), dentro do limite.
-    fn region(&self, sx: i32, sy: i32, lx0: i32, ly0: i32, lx1: i32, ly1: i32) -> Option<Zone> {
-        const TOL: i32 = 12;
-        let c0 = self.px(sx, sy);
-        let mut seen = vec![false; (self.w * self.h) as usize];
-        let mut stack = vec![(sx, sy)];
-        seen[(sy * self.w + sx) as usize] = true;
-        let mut zone = Zone { x0: sx, y0: sy, x1: sx, y1: sy };
-        let mut count = 0;
-        while let Some((x, y)) = stack.pop() {
-            count += 1;
-            zone.x0 = zone.x0.min(x);
-            zone.x1 = zone.x1.max(x);
-            zone.y0 = zone.y0.min(y);
-            zone.y1 = zone.y1.max(y);
-            for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-                if nx < lx0 || nx > lx1 || ny < ly0 || ny > ly1 || seen[(ny * self.w + nx) as usize] {
-                    continue;
-                }
-                let c = self.px(nx, ny);
-                if (c.0 - c0.0).abs() > TOL || (c.1 - c0.1).abs() > TOL || (c.2 - c0.2).abs() > TOL {
-                    continue;
-                }
-                seen[(ny * self.w + nx) as usize] = true;
-                stack.push((nx, ny));
-            }
-        }
-        // uma zona esburacada (texto) ou uma faixa de um gradiente tem poucos píxeis para a caixa: não serve
-        (count * 100 >= zone.w() * zone.h() * 80).then_some(zone)
-    }
-}
-
 /// Os pontos (unidades do ambiente de trabalho do macOS) que cobrem um intervalo de píxeis, e quantos píxeis sobram
 /// à esquerda: `(primeiro ponto, quantos pontos, píxeis a mais no início)`.
 pub fn points_covering(start: i32, length: i32, scale: f64) -> (u32, u32, u32) {
@@ -571,27 +460,6 @@ mod tests {
                 image.put_pixel(x as u32, y as u32, image::Rgba(color));
             }
         }
-    }
-
-    #[test]
-    fn detector_finds_the_button_then_the_panel_and_ignores_the_background() {
-        // um ecrã a 2 px por ponto: fundo cinzento, um painel branco e, dentro dele, um botão azul
-        let mut screen = RgbaImage::from_pixel(1600, 1000, image::Rgba([200, 200, 200, 255]));
-        let panel = PixelRect { x: 200, y: 160, width: 800, height: 600 };
-        let button = PixelRect { x: 400, y: 400, width: 240, height: 80 };
-        fill(&mut screen, panel, [255, 255, 255, 255]);
-        fill(&mut screen, button, [30, 90, 220, 255]);
-        let d = FrameDetector::new(&screen, 2.0);
-        let all = PixelRect { x: 0, y: 0, width: 1600, height: 1000 };
-        let close = |a: PixelRect, b: PixelRect| (a.x - b.x).abs() <= 6 && (a.y - b.y).abs() <= 6 && (a.width - b.width).abs() <= 12 && (a.height - b.height).abs() <= 12;
-        let found = d.frame(500.0, 440.0, all).expect("o botão");
-        assert!(close(found, button), "{found:?}");
-        let found = d.frame(260.0, 220.0, all).expect("o painel");
-        assert!(close(found, panel), "{found:?}");
-        assert_eq!(d.frame(60.0, 60.0, all), None, "o fundo todo não é um elemento");
-        // limitado ao painel, o próprio painel passa a ser o fundo
-        assert_eq!(d.frame(260.0, 220.0, panel), None);
-        assert!(close(d.frame(500.0, 440.0, panel).unwrap(), button));
     }
 
     #[test]

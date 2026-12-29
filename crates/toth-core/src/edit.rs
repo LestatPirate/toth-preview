@@ -352,7 +352,16 @@ fn apply_inner(doc: &mut CaptureDocument, op: &EditOp) -> Option<Vec<Uuid>> {
             let mut created = vec![doc.add(Shape::Erase { origin: Point::new(erased.x, erased.y), width: erased.width, height: erased.height, mask: None }).id];
             created.push(doc.add_styled(Shape::Image { origin: dest, width: tail_w, height: tail_h, asset: asset.clone() }, Style { line_visible: false, ..Style::default() }).id);
             doc.group(&created.iter().copied().collect());
-            // (a área encolhe sozinha: a faixa apagada ao fundo, sem nada por cima, deixa de contar como conteúdo)
+            // a área encolhe o que se cortou. Com o ajuste automático isso acontece sozinho (a faixa apagada ao fundo
+            // deixa de contar como conteúdo); com uma área escolhida à mão tem de se dizer.
+            if !doc.auto_expand {
+                let cut = b1 - b0;
+                doc.resize_area(if *horizontal {
+                    crate::geometry::Rect::new(a.x, a.y, a.width, a.height - cut)
+                } else {
+                    crate::geometry::Rect::new(a.x, a.y, a.width - cut, a.height)
+                });
+            }
             Some(created)
         }
         EditOp::Flatten { asset } => {
