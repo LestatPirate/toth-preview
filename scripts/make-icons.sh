@@ -4,7 +4,8 @@
 #
 # Gera o ícone oficial em todos os tamanhos (só macOS): a pedra gravada, sem textura (scripts/make-icon.swift), com
 # contorno médio a partir de 256 px e forte de 48 a 150 px (para não ficar borrada), e, até 32 px, a versão
-# simplificada (src-tauri/icons/src/pequeno.svg), que é a que se lê nesses tamanhos.
+# simplificada (src-tauri/icons/src/pequeno.svg), que é a que se lê nesses tamanhos. Todas com a faixa «BETA» em baixo
+# (nos pequenos, só a faixa), que distingue o Toth Preview do Toth para Mac.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -13,11 +14,11 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 swiftc -O scripts/make-icon.swift -o "$TMP/make-icon"
-"$TMP/make-icon" "$TMP/grande.png" 5 liso
-"$TMP/make-icon" "$TMP/medio.png" 9 liso
+"$TMP/make-icon" "$TMP/grande.png" 5 liso beta
+"$TMP/make-icon" "$TMP/medio.png" 9 liso beta
 # (a versão com textura, para o README, o site e a divulgação: não entra na app)
 mkdir -p docs/brand
-"$TMP/make-icon" "$TMP/textura.png" 5
+"$TMP/make-icon" "$TMP/textura.png" 5 beta
 cp "$TMP/textura.png" docs/brand/TothPreview.png
 sips -z 256 256 "$TMP/textura.png" --out docs/brand/TothPreview-256.png >/dev/null
 npx tauri icon "$TMP/grande.png" -o "$TMP/grande" >/dev/null 2>&1

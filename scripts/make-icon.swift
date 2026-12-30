@@ -4,7 +4,7 @@
 // O ícone oficial da app: a figura de Toth gravada numa parede de arenito, com tinta gasta (o mesmo estilo das outras
 // apps do autor). Sem imagens externas, a não ser a figura (`src-tauri/icons/src/TothLogo.png`).
 // Duas versões: com textura (grão, manchas e tinta gasta: README, site, divulgação) e lisa (a da app).
-// Uso: swiftc -O scripts/make-icon.swift -o /tmp/make-icon && /tmp/make-icon <saída.png de 1024> <contorno> [liso]
+// Uso: swiftc -O scripts/make-icon.swift -o /tmp/make-icon && /tmp/make-icon <saída.png de 1024> <contorno> [liso] [beta]
 // (chamado por scripts/make-icons.sh, que gera todos os tamanhos)
 import AppKit
 
@@ -146,5 +146,22 @@ for y in 1..<(N - 1) { for x in 1..<(N - 1) {
 let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: N, pixelsHigh: N, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                            colorSpaceName: .deviceRGB, bytesPerRow: N * 4, bitsPerPixel: 32)!
 rgba.withUnsafeBufferPointer { rep.bitmapData!.update(from: $0.baseAddress!, count: N * N * 4) }
+// `beta`: a faixa em baixo, que distingue o Toth Preview do Toth para Mac (o mesmo desenho, sem faixa).
+if CommandLine.arguments.contains("beta") {
+    NSGraphicsContext.saveGraphicsState()
+    let context = NSGraphicsContext(bitmapImageRep: rep)!
+    NSGraphicsContext.current = context
+    let band = NSRect(x: 0, y: 0, width: 1024, height: 290)
+    NSColor(srgbRed: 0.06, green: 0.15, blue: 0.22, alpha: 1).setFill()
+    NSRect(x: 0, y: 0, width: 1024, height: band.height + 10).fill(using: .sourceAtop)
+    NSColor(srgbRed: 0.10, green: 0.27, blue: 0.38, alpha: 1).setFill()
+    band.fill(using: .sourceAtop)
+    let text = NSAttributedString(string: "BETA", attributes: [.font: NSFont.systemFont(ofSize: 150, weight: .heavy), .kern: 10,
+        .foregroundColor: NSColor(srgbRed: 0.98, green: 0.90, blue: 0.72, alpha: 1)])
+    let size = text.size()
+    text.draw(at: NSPoint(x: 512 - size.width / 2 + 5, y: 195 - size.height / 2))
+    context.flushGraphics()
+    NSGraphicsContext.restoreGraphicsState()
+}
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
 print("OK \(out)")
