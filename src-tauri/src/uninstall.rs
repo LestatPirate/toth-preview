@@ -160,12 +160,17 @@ mod tests {
 
     #[test]
     fn only_folders_named_after_the_app_are_removed() {
+        // caminhos do sistema onde o teste corre: no Mac, `\\` não separa pastas
+        #[cfg(windows)]
+        let (root, data) = (Path::new("C:\\"), Path::new("C:\\Users\\a\\AppData\\Roaming"));
+        #[cfg(not(windows))]
+        let (root, data) = (Path::new("/"), Path::new("/Users/a/Library/Application Support"));
         let id = "io.github.lestatpirate.toth.preview";
-        assert!(is_app_folder(Path::new("C:\\Users\\a\\AppData\\Roaming\\io.github.lestatpirate.toth.preview"), id));
-        assert!(!is_app_folder(Path::new("C:\\Users\\a\\AppData\\Roaming"), id));
-        assert!(!is_app_folder(Path::new("C:\\Users\\a\\AppData\\Roaming\\io.github.lestatpirate.toth"), id), "a app do Mac/outra app não é tocada");
-        assert!(!is_app_folder(Path::new("C:\\io.github.lestatpirate.toth.preview"), id), "nunca uma pasta na raiz do disco");
-        assert!(!is_app_folder(Path::new("C:\\Users\\a\\AppData\\Roaming\\x"), ""));
+        assert!(is_app_folder(&data.join(id), id));
+        assert!(!is_app_folder(data, id));
+        assert!(!is_app_folder(&data.join("io.github.lestatpirate.toth"), id), "a app do Mac/outra app não é tocada");
+        assert!(!is_app_folder(&root.join(id), id), "nunca uma pasta na raiz do disco");
+        assert!(!is_app_folder(&data.join("x"), ""));
     }
 
     #[test]
